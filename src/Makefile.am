@@ -358,6 +358,7 @@ crypto_libbitcoin_crypto_a_SOURCES = \
 # common: shared between lunariumcoind, and lunariumcoin-qt and non-server tools
 libbitcoin_common_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
 libbitcoin_common_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libbitcoin_common_a_CFLAGS = $(AM_CFLAGS) $(PIE_FLAGS) -std=c99
 libbitcoin_common_a_SOURCES = \
   allocators.cpp \
   amount.cpp \
@@ -387,6 +388,41 @@ libbitcoin_common_a_SOURCES = \
   script/script_error.cpp \
   spork.cpp \
   sporkdb.cpp \
+  crypto/pq/mldsa44/api.h \
+  crypto/pq/mldsa44/fips202.c \
+  crypto/pq/mldsa44/fips202.h \
+  crypto/pq/mldsa44/ntt.c \
+  crypto/pq/mldsa44/ntt.h \
+  crypto/pq/mldsa44/packing.c \
+  crypto/pq/mldsa44/packing.h \
+  crypto/pq/mldsa44/params.h \
+  crypto/pq/mldsa44/poly.c \
+  crypto/pq/mldsa44/poly.h \
+  crypto/pq/mldsa44/polyvec.c \
+  crypto/pq/mldsa44/polyvec.h \
+  crypto/pq/mldsa44/randombytes.h \
+  crypto/pq/mldsa44/reduce.c \
+  crypto/pq/mldsa44/reduce.h \
+  crypto/pq/mldsa44/rounding.c \
+  crypto/pq/mldsa44/rounding.h \
+  crypto/pq/mldsa44/sign.c \
+  crypto/pq/mldsa44/sign.h \
+  crypto/pq/mldsa44/symmetric-shake.c \
+  crypto/pq/mldsa44/symmetric.h \
+  crypto/pq/slhdsa/cbmc.h \
+  crypto/pq/slhdsa/plat_local.h \
+  crypto/pq/slhdsa/sha2_256.c \
+  crypto/pq/slhdsa/sha2_512.c \
+  crypto/pq/slhdsa/sha2_api.h \
+  crypto/pq/slhdsa/slh_adrs.h \
+  crypto/pq/slhdsa/slh_dsa.c \
+  crypto/pq/slhdsa/slh_dsa.h \
+  crypto/pq/slhdsa/slh_param.h \
+  crypto/pq/slhdsa/slh_sha2.c \
+  crypto/pq/slhdsa/slh_sys.h \
+  crypto/pq/slhdsa/slh_var.h \
+  crypto/pq/pqsig.cpp \
+  crypto/pq/pqsig.h \
   $(BITCOIN_CORE_H)
 
 # util: shared between all executables.

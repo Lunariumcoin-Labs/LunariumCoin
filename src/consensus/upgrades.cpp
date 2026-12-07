@@ -57,6 +57,14 @@ const struct NUInfo NetworkUpgradeInfo[Consensus::MAX_NETWORK_UPGRADES] = {
                 /*.strInfo =*/ "new dynamic collateral system",
         },
         {
+                /*.strName =*/ "v5.5_post_quantum",
+                /*.strInfo =*/ "post-quantum signatures, new spork key, enforced masternode payment, cold staking",
+        },
+        {
+                /*.strName =*/ "v5.5_post_quantum_strict",
+                /*.strInfo =*/ "post-quantum signatures required for staking and masternodes",
+        },
+        {
                 /*.strName =*/ "Test_dummy",
                 /*.strInfo =*/ "Test dummy info",
         },

@@ -279,7 +279,10 @@ bool IsBlockPayeeValid(const CBlock& block, int nBlockHeight)
         return true;
     LogPrint(BCLog::MASTERNODE,"Invalid mn payment detected %s\n", txNew.ToString().c_str());
 
-    if (sporkManager.IsSporkActive(SPORK_8_MASTERNODE_PAYMENT_ENFORCEMENT))
+    // From the v5.5 upgrade on, the masternode payment is enforced by block height.
+    // It no longer depends on SPORK_8, whose signing key is being replaced.
+    if (sporkManager.IsSporkActive(SPORK_8_MASTERNODE_PAYMENT_ENFORCEMENT) ||
+        consensus.NetworkUpgradeActive(nBlockHeight, Consensus::UPGRADE_V55_PQ))
         return false;
     LogPrint(BCLog::MASTERNODE,"Masternode payment enforcement is disabled, accepting block\n");
     return true;

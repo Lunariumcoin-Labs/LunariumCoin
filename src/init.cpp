@@ -28,6 +28,7 @@
 #include "httpserver.h"
 #include "httprpc.h"
 #include "key.h"
+#include "crypto/pq/pqsig.h"
 #include "main.h"
 #include "masternode-payments.h"
 #include "masternodeconfig.h"
@@ -692,6 +693,11 @@ bool InitSanityCheck(void)
 
     if (!Random_SanityCheck()) {
         UIError("OS cryptographic RNG sanity check failure. Aborting.");
+        return false;
+    }
+
+    if (!pqsig::SelfTest()) {
+        UIError("Post-quantum signature (ML-DSA / SLH-DSA) self test failure. Aborting.");
         return false;
     }
 

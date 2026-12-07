@@ -34,6 +34,8 @@ enum UpgradeIndex : uint32_t {
     UPGRADE_STAKE_MIN_DEPTH_V2,
     UPGRADE_MASTERNODE_RANK_V2,
     UPGRADE_DYNAMIC_COLLATERAL,
+    UPGRADE_V55_PQ,             //!< v5.5: post-quantum outputs, new spork key, enforced MN payment, PQ cold staking
+    UPGRADE_V55_PQ_STRICT,      //!< v5.5: stake and masternode signatures must be post-quantum
     // NOTE: Also add new upgrades to NetworkUpgradeInfo in upgrades.cpp
     UPGRADE_TESTDUMMY,
     MAX_NETWORK_UPGRADES,
