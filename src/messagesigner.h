@@ -13,6 +13,7 @@
 enum MessageVersion {
         MESS_VER_STRMESS    = 0,
         MESS_VER_HASH       = 1,
+        MESS_VER_PQ         = 2,    //!< v5.5: SLH-DSA-SHA2-128s signature over GetSignatureHash() (sporks only)
 };
 
 /** Helper class for signing messages and checking their signatures

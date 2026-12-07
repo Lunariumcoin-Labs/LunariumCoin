@@ -64,6 +64,10 @@ public:
     const CPubKey GetPublicKey(std::string& strErrorRet) const override;
     const CPubKey GetPublicKeyOld() const;
 
+    //! v5.5 post-quantum signature (MESS_VER_PQ)
+    bool SignPQ(const std::vector<unsigned char>& vchPQSecret);
+    bool CheckSignaturePQ() const;
+
     void Relay();
 
     ADD_SERIALIZE_METHODS;
@@ -85,11 +89,15 @@ public:
 };
 
 
+/** True when the next block is at or above UPGRADE_V55_PQ: only post-quantum sporks count. */
+bool SporkPQActive();
+
 class CSporkManager
 {
 private:
     mutable RecursiveMutex cs;
     std::string strMasterPrivKey;
+    std::vector<unsigned char> vchMasterPQSecret; //!< v5.5 SLH-DSA spork key, if this node is the spork signer
     std::map<SporkId, CSporkDef*> sporkDefsById;
     std::map<std::string, CSporkDef*> sporkDefsByName;
     std::map<SporkId, CSporkMessage> mapSporksActive;

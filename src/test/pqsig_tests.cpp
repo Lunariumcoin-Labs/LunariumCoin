@@ -6,6 +6,9 @@
 #include "consensus/upgrades.h"
 #include "crypto/pq/pqsig.h"
 #include "crypto/sha256.h"
+#include "spork.h"
+#include "streams.h"
+#include "version.h"
 #include "test/test_pivx.h"
 #include "utilstrencodings.h"
 
@@ -99,13 +102,55 @@ BOOST_AUTO_TEST_CASE(pq_keys_are_stable)
 BOOST_AUTO_TEST_CASE(v55_upgrade_not_scheduled_on_mainnet)
 {
     // Until the release is scheduled, v5.5 rules must stay off on mainnet and testnet.
-    for (const std::string& net : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET}) {
+    for (const auto net : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET}) {
         SelectParams(net);
         const Consensus::Params& c = Params().GetConsensus();
         BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
         BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
         BOOST_CHECK(!c.NetworkUpgradeActive(2000000, Consensus::UPGRADE_V55_PQ));
     }
+    SelectParams(CBaseChainParams::MAIN);
+}
+
+BOOST_AUTO_TEST_CASE(spork_pq_signature)
+{
+    // The regtest spork key is derived from a public, fixed seed (bytes 0x00..0x2f),
+    // so tests can sign sporks. Never use this seed on mainnet or testnet.
+    SelectParams(CBaseChainParams::REGTEST);
+    unsigned char seed[48];
+    for (unsigned i = 0; i < sizeof(seed); i++) seed[i] = (unsigned char)i;
+    std::vector<unsigned char> pk, sk;
+    BOOST_REQUIRE(pqsig::SLHDSA128s_KeyFromSeed(seed, pk, sk));
+    BOOST_TEST_MESSAGE("regtest spork PQ pubkey: " + HexStr(pk));
+    BOOST_CHECK_EQUAL(HexStr(pk), Params().GetConsensus().strSporkPubKeyPQ);
+
+    CSporkMessage spork(SPORK_8_MASTERNODE_PAYMENT_ENFORCEMENT, 0, 1700000000);
+    BOOST_REQUIRE(spork.SignPQ(sk));
+    BOOST_CHECK_EQUAL(spork.nMessVersion, MessageVersion::MESS_VER_PQ);
+    BOOST_CHECK(spork.CheckSignaturePQ());
+
+    // Serialization round trip keeps the signature valid.
+    CDataStream ss(SER_NETWORK, PROTOCOL_VERSION);
+    ss << spork;
+    CSporkMessage spork2;
+    ss >> spork2;
+    BOOST_CHECK(spork2.CheckSignaturePQ());
+
+    // Any change to the signed fields invalidates it.
+    spork2.nValue = 1;
+    BOOST_CHECK(!spork2.CheckSignaturePQ());
+
+    // A key that is not the network's is rejected.
+    seed[0] ^= 1;
+    std::vector<unsigned char> pk3, sk3;
+    BOOST_REQUIRE(pqsig::SLHDSA128s_KeyFromSeed(seed, pk3, sk3));
+    CSporkMessage spork3(SPORK_8_MASTERNODE_PAYMENT_ENFORCEMENT, 0, 1700000000);
+    BOOST_REQUIRE(spork3.SignPQ(sk3));
+    BOOST_CHECK(!spork3.CheckSignaturePQ());
+
+    // An ECDSA-era spork is never accepted as post-quantum.
+    CSporkMessage legacy(SPORK_8_MASTERNODE_PAYMENT_ENFORCEMENT, 0, 1700000000);
+    BOOST_CHECK(!legacy.CheckSignaturePQ());
     SelectParams(CBaseChainParams::MAIN);
 }
 

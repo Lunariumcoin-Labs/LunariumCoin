@@ -114,6 +114,10 @@ struct Params {
     // spork keys
     std::string strSporkPubKey;
     std::string strSporkPubKeyOld;
+    //! v5.5: SLH-DSA-SHA2-128s spork public key (hex, 32 bytes). From UPGRADE_V55_PQ on it is the
+    //! only key accepted for sporks; sporks signed with the ECDSA keys above are ignored.
+    //! Empty means no spork can be accepted after the upgrade: every spork keeps its default value.
+    std::string strSporkPubKeyPQ;
     int64_t nTime_EnforceNewSporkKey;
     int64_t nTime_RejectOldSporkKey;
 

@@ -9,6 +9,9 @@
 #include "net.h"
 #include "netmessagemaker.h"
 #include "spork.h"
+
+#include "crypto/pq/pqsig.h"
+#include "support/cleanse.h"
 #include "sporkdb.h"
 #include <iostream>
 
@@ -115,7 +118,14 @@ void CSporkManager::ProcessSpork(CNode* pfrom, std::string& strCommand, CDataStr
             return;
         }
 
-        if (Params().GetConsensus().NetworkUpgradeActive(chainActive.Tip()->nHeight, Consensus::UPGRADE_TIME_PROTOCOL_V2) &&
+        const bool fPQ = SporkPQActive();
+        if (fPQ != (spork.nMessVersion == MessageVersion::MESS_VER_PQ)) {
+            // Before v5.5 only ECDSA sporks exist; from v5.5 on only post-quantum ones.
+            LogPrintf("%s : nMessVersion=%d not accepted at this height\n", __func__, spork.nMessVersion);
+            return;
+        }
+
+        if (!fPQ && Params().GetConsensus().NetworkUpgradeActive(chainActive.Tip()->nHeight, Consensus::UPGRADE_TIME_PROTOCOL_V2) &&
             spork.nMessVersion != MessageVersion::MESS_VER_HASH) {
             LogPrintf("%s : nMessVersion=%d not accepted anymore\n", __func__, spork.nMessVersion);
             return;
@@ -149,8 +159,8 @@ void CSporkManager::ProcessSpork(CNode* pfrom, std::string& strCommand, CDataStr
         }
 
         const bool fRequireNew = spork.nTimeSigned >= Params().GetConsensus().nTime_EnforceNewSporkKey;
-        bool fValidSig = spork.CheckSignature();
-        if (!fValidSig && !fRequireNew) {
+        bool fValidSig = fPQ ? spork.CheckSignaturePQ() : spork.CheckSignature();
+        if (!fPQ && !fValidSig && !fRequireNew) {
             // See if window is open that allows for old spork key to sign messages
             if (GetAdjustedTime() < Params().GetConsensus().nTime_RejectOldSporkKey) {
                 CPubKey pubkeyold = spork.GetPublicKeyOld();
@@ -176,10 +186,12 @@ void CSporkManager::ProcessSpork(CNode* pfrom, std::string& strCommand, CDataStr
         pSporkDB->WriteSpork(spork.nSporkID, spork);
     }
     if (strCommand == NetMsgType::GETSPORKS) {
+        const bool fPQ = SporkPQActive(); // takes cs_main: must come before cs
         LOCK(cs);
         std::map<SporkId, CSporkMessage>::iterator it = mapSporksActive.begin();
 
         while (it != mapSporksActive.end()) {
+            if (fPQ != (it->second.nMessVersion == MessageVersion::MESS_VER_PQ)) { it++; continue; }
             g_connman->PushMessage(pfrom, CNetMsgMaker(pfrom->GetSendVersion()).Make(NetMsgType::SPORK, it->second));
             it++;
         }
@@ -190,7 +202,8 @@ bool CSporkManager::UpdateSpork(SporkId nSporkID, int64_t nValue)
 {
     CSporkMessage spork = CSporkMessage(nSporkID, nValue, GetTime());
 
-    if(spork.Sign(strMasterPrivKey)){
+    const bool fSigned = SporkPQActive() ? spork.SignPQ(vchMasterPQSecret) : spork.Sign(strMasterPrivKey);
+    if (fSigned) {
         spork.Relay();
         LOCK(cs);
         mapSporks[spork.GetHash()] = spork;
@@ -210,9 +223,12 @@ bool CSporkManager::IsSporkActive(SporkId nSporkID)
 // grab the value of the spork on the network, or the default
 int64_t CSporkManager::GetSporkValue(SporkId nSporkID)
 {
+    const bool fPQ = SporkPQActive(); // takes cs_main: must come before cs
     LOCK(cs);
 
-    if (mapSporksActive.count(nSporkID)) {
+    // From v5.5 on, sporks signed with the old ECDSA keys no longer count.
+    if (mapSporksActive.count(nSporkID) &&
+        (mapSporksActive[nSporkID].nMessVersion == MessageVersion::MESS_VER_PQ) == fPQ) {
         return mapSporksActive[nSporkID].nValue;
 
     } else {
@@ -249,6 +265,19 @@ std::string CSporkManager::GetSporkNameByID(SporkId nSporkID)
 
 bool CSporkManager::SetPrivKey(std::string strPrivKey)
 {
+    if (strPrivKey.compare(0, 3, "pq:") == 0) {
+        std::vector<unsigned char> vchSecret = ParseHex(strPrivKey.substr(3));
+        CSporkMessage test;
+        const bool fValid = test.SignPQ(vchSecret) && test.CheckSignaturePQ();
+        if (fValid) {
+            LOCK(cs);
+            vchMasterPQSecret = vchSecret;
+            LogPrintf("%s : Successfully initialized as post-quantum spork signer\n", __func__);
+        }
+        memory_cleanse(vchSecret.data(), vchSecret.size());
+        return fValid;
+    }
+
     CSporkMessage spork;
 
     spork.Sign(strPrivKey);
@@ -299,6 +328,38 @@ std::string CSporkMessage::GetStrMessage() const
 const CPubKey CSporkMessage::GetPublicKey(std::string& strErrorRet) const
 {
     return CPubKey(ParseHex(Params().GetConsensus().strSporkPubKey));
+}
+
+static const std::string SPORK_PQ_CONTEXT = "XLN/spork/v1";
+
+bool SporkPQActive()
+{
+    int nHeight;
+    {
+        LOCK(cs_main);
+        nHeight = chainActive.Height();
+    }
+    // The rule for the next block decides, so the switch happens exactly at UPGRADE_V55_PQ.
+    return nHeight >= 0 && Params().GetConsensus().NetworkUpgradeActive(nHeight + 1, Consensus::UPGRADE_V55_PQ);
+}
+
+bool CSporkMessage::SignPQ(const std::vector<unsigned char>& vchPQSecret)
+{
+    nMessVersion = MessageVersion::MESS_VER_PQ;
+    const uint256 hash = GetSignatureHash();
+    if (!pqsig::SLHDSA128s_Sign(vchPQSecret, hash.begin(), hash.size(), SPORK_PQ_CONTEXT, vchSig)) {
+        return error("%s : SLH-DSA signing failed", __func__);
+    }
+    return true;
+}
+
+bool CSporkMessage::CheckSignaturePQ() const
+{
+    if (nMessVersion != MessageVersion::MESS_VER_PQ) return false;
+    const std::vector<unsigned char> pk = ParseHex(Params().GetConsensus().strSporkPubKeyPQ);
+    if (pk.size() != pqsig::SLHDSA128S_PUBKEY_SIZE) return false;
+    const uint256 hash = GetSignatureHash();
+    return pqsig::SLHDSA128s_Verify(pk, hash.begin(), hash.size(), SPORK_PQ_CONTEXT, vchSig);
 }
 
 const CPubKey CSporkMessage::GetPublicKeyOld() const
