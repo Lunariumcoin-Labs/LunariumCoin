@@ -105,8 +105,8 @@ BOOST_AUTO_TEST_CASE(v55_upgrade_not_scheduled_on_mainnet)
     for (const auto net : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET}) {
         SelectParams(net);
         const Consensus::Params& c = Params().GetConsensus();
-        BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
-        BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight, Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
+        BOOST_CHECK(c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
+        BOOST_CHECK(c.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
         BOOST_CHECK(!c.NetworkUpgradeActive(2000000, Consensus::UPGRADE_V55_PQ));
     }
     SelectParams(CBaseChainParams::MAIN);
