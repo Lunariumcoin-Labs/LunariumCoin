@@ -95,8 +95,8 @@ BOOST_AUTO_TEST_CASE(pq_keys_are_stable)
     const std::string slhdsa = Sha256Hex(pk);
     BOOST_TEST_MESSAGE("ML-DSA-44 pk sha256: " + mldsa);
     BOOST_TEST_MESSAGE("SLH-DSA-SHA2-128s pk sha256: " + slhdsa);
-    BOOST_CHECK_EQUAL(mldsa, "PIN_MLDSA44");
-    BOOST_CHECK_EQUAL(slhdsa, "PIN_SLHDSA128S");
+    BOOST_CHECK_EQUAL(mldsa, "9f107644c1084526af3bc8098680b05499a2325a644e388fb4f970e058d19d46");
+    BOOST_CHECK_EQUAL(slhdsa, "9d5b69aa74c4939468bae5108568a4d0926f2532c96b0742eda0a7eff4c99c3e");
 }
 
 BOOST_AUTO_TEST_CASE(v55_upgrade_not_scheduled_on_mainnet)

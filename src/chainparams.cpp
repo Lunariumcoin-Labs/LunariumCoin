@@ -365,7 +365,7 @@ public:
         consensus.strSporkPubKey = "043969b1b0e6f327de37f297a015d37e2235eaaeeb3933deecd8162c075cee0207b13537618bde640879606001a8136091c62ec272dd0133424a178704e6e75bb7";
         consensus.strSporkPubKeyOld = "";
         consensus.nTime_EnforceNewSporkKey = 0;
-        consensus.strSporkPubKeyPQ = "SPORK_PQ_PUBKEY_PLACEHOLDER";
+        consensus.strSporkPubKeyPQ = "202122232425262728292a2b2c2d2e2f990ce6298792b128846a8e4a3a68954c"; //!> public test seed 0x00..0x2f
         consensus.nTime_RejectOldSporkKey = 0;
 
         // Network upgrades
