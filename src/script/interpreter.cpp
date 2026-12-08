@@ -1274,6 +1274,9 @@ bool TransactionSignatureChecker::CheckLockTime(const CScriptNum& nLockTime) con
  * v5.5: spend of an OP_PQCHECK output. Both halves of the hybrid signature must be
  * valid, over the same sighash and hash type, by the keys committed in the output.
  */
+static bool VerifyPQSignatures(const PQScriptSig& in, unsigned char alg, const CScript& scriptPubKey,
+                               unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror);
+
 static bool VerifyPQInput(const CScript& scriptSig, unsigned char alg, const uint256& keyhash, const CScript& scriptPubKey,
                           unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror)
 {
@@ -1290,6 +1293,41 @@ static bool VerifyPQInput(const CScript& scriptSig, unsigned char alg, const uin
     if (PQKeyHash(alg, in.pkEcdsa, in.pkPQ) != keyhash)
         return set_error(serror, SCRIPT_ERR_PQ_KEYHASH);
 
+    return VerifyPQSignatures(in, alg, scriptPubKey, flags, checker, serror);
+}
+
+static bool VerifyPQColdStakeInput(const CScript& scriptSig, const PQColdStakeKeys& keys, const CScript& scriptPubKey,
+                                   unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror)
+{
+    if (!IsKnownPQAlgorithm(keys.algStaker) || !IsKnownPQAlgorithm(keys.algOwner))
+        return set_error(serror, SCRIPT_ERR_PQ_ALGORITHM);
+
+    PQScriptSig in;
+    if (!ParsePQScriptSig(scriptSig, in) || in.pkEcdsa.size() != PQ_ECDSA_PUBKEY_SIZE || in.sigEcdsa.empty())
+        return set_error(serror, SCRIPT_ERR_PQ_SCRIPTSIG);
+
+    // Owner key: spends freely.
+    if (in.pkPQ.size() == PQPubKeySize(keys.algOwner) &&
+            PQKeyHash(keys.algOwner, in.pkEcdsa, in.pkPQ) == keys.hashOwner) {
+        if (in.sigPQ.size() != PQSigSize(keys.algOwner) + 1)
+            return set_error(serror, SCRIPT_ERR_PQ_SCRIPTSIG);
+        return VerifyPQSignatures(in, keys.algOwner, scriptPubKey, flags, checker, serror);
+    }
+    // Staker key: only a coinstake that restakes to this same script.
+    if (in.pkPQ.size() == PQPubKeySize(keys.algStaker) &&
+            PQKeyHash(keys.algStaker, in.pkEcdsa, in.pkPQ) == keys.hashStaker) {
+        if (in.sigPQ.size() != PQSigSize(keys.algStaker) + 1)
+            return set_error(serror, SCRIPT_ERR_PQ_SCRIPTSIG);
+        if (!checker.CheckColdStakePQ(scriptPubKey))
+            return set_error(serror, SCRIPT_ERR_PQ_COLDSTAKE);
+        return VerifyPQSignatures(in, keys.algStaker, scriptPubKey, flags, checker, serror);
+    }
+    return set_error(serror, SCRIPT_ERR_PQ_KEYHASH);
+}
+
+static bool VerifyPQSignatures(const PQScriptSig& in, unsigned char alg, const CScript& scriptPubKey,
+                               unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror)
+{
     // Same hash type on both signatures, and only the defined ones.
     const unsigned char nHashType = in.sigEcdsa.back();
     if (in.sigPQ.back() != nHashType)
@@ -1319,6 +1357,9 @@ bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, unsigne
         uint256 keyhash;
         if (MatchPayToPQ(scriptPubKey, alg, keyhash))
             return VerifyPQInput(scriptSig, alg, keyhash, scriptPubKey, flags, checker, serror);
+        PQColdStakeKeys coldKeys;
+        if (MatchPayToPQColdStake(scriptPubKey, coldKeys))
+            return VerifyPQColdStakeInput(scriptSig, coldKeys, scriptPubKey, flags, checker, serror);
     }
 
     if ((flags & SCRIPT_VERIFY_SIGPUSHONLY) != 0 && !scriptSig.IsPushOnly()) {

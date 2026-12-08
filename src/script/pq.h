@@ -53,6 +53,27 @@ CScript GetScriptForPQ(unsigned char alg, const uint256& keyhash);
 /** Parse OP_PQCHECK <alg> <keyhash>; true only for the exact 35-byte template. */
 bool MatchPayToPQ(const CScript& script, unsigned char& alg, uint256& keyhash);
 
+/**
+ * v5.5 post-quantum cold staking (spec section 6b).
+ *
+ *   OP_PQCOLDSTAKE <OP_alg_staker> <32B staker keyhash> <OP_alg_owner> <32B owner keyhash>   (69 bytes)
+ *
+ * Spent with the same 4-push scriptSig as OP_PQCHECK. The owner key spends freely.
+ * The staker key spends only inside a coinstake whose outputs, except the marker
+ * and an optional last (masternode) output, all pay back to this same script;
+ * ConnectBlock bounds that last output and the restaked amount.
+ */
+struct PQColdStakeKeys {
+    unsigned char algStaker;
+    uint256 hashStaker;
+    unsigned char algOwner;
+    uint256 hashOwner;
+};
+
+CScript GetScriptForPQColdStake(const PQColdStakeKeys& keys);
+/** Parse the exact 69-byte OP_PQCOLDSTAKE template. */
+bool MatchPayToPQColdStake(const CScript& script, PQColdStakeKeys& keys);
+
 struct PQScriptSig {
     std::vector<unsigned char> sigEcdsa; //!< DER signature + hash type byte
     std::vector<unsigned char> pkEcdsa;  //!< 33-byte compressed public key

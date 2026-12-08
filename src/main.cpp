@@ -33,6 +33,7 @@
 #include "netbase.h"
 #include "policy/policy.h"
 #include "pow.h"
+#include "script/pq.h"
 #include "reverse_iterate.h"
 #include "spork.h"
 #include "sporkdb.h"
@@ -2023,6 +2024,35 @@ static int64_t nTimeIndex = 0;
 static int64_t nTimeCallbacks = 0;
 static int64_t nTimeTotal = 0;
 
+bool CheckPQColdStakeCoinstake(const CTransaction& tx, CAmount nValueIn, int nHeight, CValidationState& state)
+{
+    // Applies to a coinstake that restakes to an OP_PQCOLDSTAKE script (spec 6b).
+    PQColdStakeKeys keys;
+    if (!tx.IsCoinStake() || tx.vout.size() < 2 || !MatchPayToPQColdStake(tx.vout[1].scriptPubKey, keys))
+        return true;
+
+    const CScript& script = tx.vout[1].scriptPubKey;
+    const size_t nOuts = tx.vout.size();
+    const CAmount nMNPayment = CMasternode::GetMasternodePayment(nHeight);
+    CAmount nRestaked = 0;
+    for (size_t i = 1; i < nOuts; i++) {
+        const CTxOut& out = tx.vout[i];
+        if (out.scriptPubKey == script) {
+            nRestaked += out.nValue;
+        } else if (i + 1 < nOuts) {
+            // Only the last output may go elsewhere (the masternode payment).
+            return state.DoS(100, false, REJECT_INVALID, "bad-cs-pqcold-output");
+        } else if (out.nValue > nMNPayment) {
+            return state.DoS(100, false, REJECT_INVALID, "bad-cs-pqcold-free");
+        }
+    }
+    // The coins and the staker's part of the reward go back to the cold script.
+    const CAmount nStakeReward = CMasternode::GetBlockValue(nHeight) - nMNPayment;
+    if (nRestaked < nValueIn + std::max<CAmount>(nStakeReward, 0))
+        return state.DoS(100, false, REJECT_INVALID, "bad-cs-pqcold-amount");
+    return true;
+}
+
 bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pindex, CCoinsViewCache& view, bool fJustCheck, bool fAlreadyChecked)
 {
     AssertLockHeld(cs_main);
@@ -2123,8 +2153,11 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
             unsigned int flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG;
             if (fCLTVIsActivated)
                 flags |= SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY;
-            if (consensus.NetworkUpgradeActive(pindex->nHeight, Consensus::UPGRADE_V55_PQ))
+            if (consensus.NetworkUpgradeActive(pindex->nHeight, Consensus::UPGRADE_V55_PQ)) {
                 flags |= SCRIPT_VERIFY_PQ;
+                if (!CheckPQColdStakeCoinstake(tx, view.GetValueIn(tx), pindex->nHeight, state))
+                    return error("%s: cold stake coinstake %s: %s", __func__, tx.GetHash().ToString(), FormatStateMessage(state));
+            }
 
             bool fCacheResults = fJustCheck; /* Don't cache results if we're actually connecting blocks (still consult the cache, though) */
             if (!CheckInputs(tx, state, view, fScriptChecks, flags, fCacheResults, precomTxData[i], nScriptCheckThreads ? &vChecks : NULL))
@@ -5694,6 +5727,12 @@ bool static ProcessMessage(CNode* pfrom, std::string strCommand, CDataStream& vR
 //       it was the one which was commented out
 int ActiveProtocol()
 {
+    // v5.5: about one day before the upgrade, stop talking to older nodes. This is fixed
+    // by height because SPORK_14 can no longer be signed.
+    const int nV55Height = Params().GetConsensus().vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight;
+    if (nV55Height != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
+            chainActive.Height() >= nV55Height - V55_PEER_CUTOFF_BLOCKS)
+        return MIN_PEER_PROTO_VERSION_V55;
     return std::min(PROTOCOL_VERSION, (int)sporkManager.GetSporkValue(SPORK_14_MIN_PROTOCOL_ACCEPTED));
 }
 

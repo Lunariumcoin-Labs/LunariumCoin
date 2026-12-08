@@ -61,6 +61,7 @@ typedef enum ScriptError_t
     SCRIPT_ERR_PQ_HASHTYPE,
     SCRIPT_ERR_PQ_ECDSA_SIG,
     SCRIPT_ERR_PQ_SIG,
+    SCRIPT_ERR_PQ_COLDSTAKE,
 
     SCRIPT_ERR_ERROR_COUNT
 } ScriptError;

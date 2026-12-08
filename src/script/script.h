@@ -171,6 +171,7 @@ enum opcodetype
     OP_NOP4 = 0xb3,
     OP_PQCHECK = OP_NOP4, //!< v5.5: post-quantum output template (see script/pq.h)
     OP_NOP5 = 0xb4,
+    OP_PQCOLDSTAKE = OP_NOP5, //!< v5.5: post-quantum cold staking template (see script/pq.h)
     OP_NOP6 = 0xb5,
     OP_NOP7 = 0xb6,
     OP_NOP8 = 0xb7,

@@ -178,6 +178,19 @@ bool CTransaction::CheckColdStakeLegacy(const CScript& script) const
     return true;
 }
 
+bool CTransaction::CheckColdStakePQ(const CScript& script) const
+{
+    if (!IsCoinStake())
+        return false;
+    // vout[1] always restakes. With 3 or more outputs the last one may be the
+    // masternode payment; its value is bounded in ConnectBlock.
+    if (vout[1].scriptPubKey != script)
+        return false;
+    for (unsigned int i = 2; i + 1 < vout.size(); i++)
+        if (vout[i].scriptPubKey != script) return false;
+    return true;
+}
+
 bool CTransaction::HasP2CSOutputs() const
 {
     for(const CTxOut& txout : vout) {

@@ -57,6 +57,10 @@ bool IsStandard(const CScript& scriptPubKey, txnouttype& whichType)
     } else if (whichType == TX_PQ) {
         if (vSolutions.empty() || vSolutions[0].size() != 1 || !IsKnownPQAlgorithm(vSolutions[0][0]))
             return false;
+    } else if (whichType == TX_PQ_COLDSTAKE) {
+        if (vSolutions.size() != 4 || vSolutions[0].size() != 1 || vSolutions[2].size() != 1 ||
+                !IsKnownPQAlgorithm(vSolutions[0][0]) || !IsKnownPQAlgorithm(vSolutions[2][0]))
+            return false;
     } else if (whichType == TX_NULL_DATA &&
                (!GetBoolArg("-datacarrier", DEFAULT_ACCEPT_DATACARRIER) || scriptPubKey.size() > nMaxDatacarrierBytes))
         return false;
@@ -139,7 +143,7 @@ bool IsStandardTx(const CTransaction& tx, std::string& reason)
             return false;
         }
 
-        if (whichType == TX_PQ && !fPQ) {
+        if ((whichType == TX_PQ || whichType == TX_PQ_COLDSTAKE) && !fPQ) {
             reason = "pq-output-premature";
             return false;
         }
@@ -180,7 +184,7 @@ bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
             return false;
         // OP_PQCHECK inputs are fully format-checked by consensus (VerifyPQInput);
         // their pushes exceed the generic interpreter's element size, so skip it here.
-        if (whichType == TX_PQ)
+        if (whichType == TX_PQ || whichType == TX_PQ_COLDSTAKE)
             continue;
         if (tx.vin[i].scriptSig.size() > 1650)
             return false;

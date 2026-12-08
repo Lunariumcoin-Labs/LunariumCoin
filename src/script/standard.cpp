@@ -31,6 +31,7 @@ const char* GetTxnOutputType(txnouttype t)
     case TX_NULL_DATA: return "nulldata";
     case TX_COLDSTAKE_LEGACY: return "coldstake_legacy";
     case TX_PQ: return "postquantum";
+    case TX_PQ_COLDSTAKE: return "postquantum_coldstake";
     }
     return NULL;
 }
@@ -140,6 +141,15 @@ bool Solver(const CScript& scriptPubKey, txnouttype& typeRet, std::vector<std::v
             vSolutionsRet.push_back(ToByteVector(keyhash));
             return true;
         }
+        PQColdStakeKeys keys;
+        if (MatchPayToPQColdStake(scriptPubKey, keys)) {
+            typeRet = TX_PQ_COLDSTAKE;
+            vSolutionsRet.push_back({keys.algStaker});
+            vSolutionsRet.push_back(ToByteVector(keys.hashStaker));
+            vSolutionsRet.push_back({keys.algOwner});
+            vSolutionsRet.push_back(ToByteVector(keys.hashOwner));
+            return true;
+        }
     }
 
     std::vector<unsigned char> data1;
@@ -183,6 +193,7 @@ int ScriptSigArgsExpected(txnouttype t, const std::vector<std::vector<unsigned c
     case TX_SCRIPTHASH:
         return 1; // doesn't include args needed by the script
     case TX_PQ:
+    case TX_PQ_COLDSTAKE:
         return 4; // sig_ecdsa pk_ecdsa sig_pq pk_pq
     }
     return -1;

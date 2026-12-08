@@ -34,21 +34,27 @@ bool SignBlockPQ(CBlock& block, unsigned char alg, const CKey& keyEcdsa, const s
 /** Verify the hybrid signature of a block whose coinstake pays back to an OP_PQCHECK output. */
 static bool CheckPQBlockSignature(const CBlock& block, const std::vector<valtype>& vSolutions)
 {
-    // The output the coinstake pays back to: OP_PQCHECK <alg> <keyhash>.
-    if (vSolutions.size() != 2 || vSolutions[0].size() != 1 || vSolutions[1].size() != 32)
+    // The output the coinstake pays back to: OP_PQCHECK <alg> <keyhash>, or
+    // OP_PQCOLDSTAKE <alg> <staker hash> <alg> <owner hash> (either key may sign).
+    if ((vSolutions.size() != 2 && vSolutions.size() != 4) || vSolutions[0].size() != 1 || vSolutions[1].size() != 32 ||
+        (vSolutions.size() == 4 && (vSolutions[2].size() != 1 || vSolutions[3].size() != 32)))
         return error("%s: malformed post-quantum stake output", __func__);
-    const unsigned char alg = vSolutions[0][0];
-    if (!IsKnownPQAlgorithm(alg))
-        return error("%s: unknown post-quantum algorithm %d", __func__, alg);
-    uint256 keyhash;
-    std::copy(vSolutions[1].begin(), vSolutions[1].end(), keyhash.begin());
 
-    // The staker's keys come from the coinstake input, and must be the ones of that output.
+    // The staker's keys come from the coinstake input, and must be one of that output's keys.
     PQScriptSig in;
-    if (!ParsePQScriptSig(block.vtx[1].vin[0].scriptSig, in))
+    if (!ParsePQScriptSig(block.vtx[1].vin[0].scriptSig, in) || in.pkEcdsa.size() != PQ_ECDSA_PUBKEY_SIZE)
         return error("%s: coinstake input is not a post-quantum input", __func__);
-    if (in.pkEcdsa.size() != PQ_ECDSA_PUBKEY_SIZE || in.pkPQ.size() != PQPubKeySize(alg) ||
-        PQKeyHash(alg, in.pkEcdsa, in.pkPQ) != keyhash)
+    unsigned char alg = 0;
+    for (size_t k = 0; k + 1 < vSolutions.size(); k += 2) {
+        const unsigned char a = vSolutions[k][0];
+        if (!IsKnownPQAlgorithm(a))
+            return error("%s: unknown post-quantum algorithm %d", __func__, a);
+        uint256 keyhash;
+        std::copy(vSolutions[k + 1].begin(), vSolutions[k + 1].end(), keyhash.begin());
+        if (alg == 0 && in.pkPQ.size() == PQPubKeySize(a) && PQKeyHash(a, in.pkEcdsa, in.pkPQ) == keyhash)
+            alg = a;
+    }
+    if (alg == 0)
         return error("%s: coinstake keys do not match the stake output", __func__);
 
     // alg || len || ECDSA signature || post-quantum signature (exact sizes).
@@ -130,7 +136,7 @@ bool CheckBlockSignature(const CBlock& block, const bool enableP2PKH, const bool
     if (!Solver(txout.scriptPubKey, whichType, vSolutions))
         return false;
 
-    if (whichType == TX_PQ) {
+    if (whichType == TX_PQ || whichType == TX_PQ_COLDSTAKE) {
         if (!enablePQ)
             return error("%s: post-quantum stake before the v5.5 upgrade", __func__);
         return CheckPQBlockSignature(block, vSolutions);

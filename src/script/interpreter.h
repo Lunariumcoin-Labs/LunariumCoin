@@ -124,6 +124,12 @@ public:
          return false;
     }
 
+    /** v5.5: the staker path of OP_PQCOLDSTAKE: a coinstake that restakes to the same script. */
+    virtual bool CheckColdStakePQ(const CScript& script) const
+    {
+         return false;
+    }
+
     /** v5.5: verify the post-quantum half of a PQ input (sigPQ ends with the hash type byte). */
     virtual bool CheckPQSig(unsigned char alg, const std::vector<unsigned char>& sigPQ, const std::vector<unsigned char>& pkPQ, const CScript& scriptCode) const
     {
@@ -153,6 +159,9 @@ public:
     bool CheckPQSig(unsigned char alg, const std::vector<unsigned char>& sigPQ, const std::vector<unsigned char>& pkPQ, const CScript& scriptCode) const override;
     bool CheckColdStakeLegacy(const CScript& script) const override {
         return txTo->CheckColdStakeLegacy(script);
+    }
+    bool CheckColdStakePQ(const CScript& script) const override {
+        return txTo->CheckColdStakePQ(script);
     }
 };
 

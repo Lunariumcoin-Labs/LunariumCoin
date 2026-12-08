@@ -83,6 +83,8 @@ const char* ScriptErrorString(const ScriptError serror)
             return "Post-quantum output: ECDSA signature invalid";
         case SCRIPT_ERR_PQ_SIG:
             return "Post-quantum output: post-quantum signature invalid";
+        case SCRIPT_ERR_PQ_COLDSTAKE:
+            return "Post-quantum cold stake: the staker key may only restake to the same script";
         case SCRIPT_ERR_UNKNOWN_ERROR:
         case SCRIPT_ERR_ERROR_COUNT:
         default: break;

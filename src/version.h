@@ -12,7 +12,11 @@
  * network protocol versioning
  */
 
-static const int PROTOCOL_VERSION = 70960;
+static const int PROTOCOL_VERSION = 70970;
+
+//! v5.5: from UPGRADE_V55_PQ - V55_PEER_CUTOFF_BLOCKS, peers older than this are disconnected
+static const int MIN_PEER_PROTO_VERSION_V55 = 70970;
+static const int V55_PEER_CUTOFF_BLOCKS = 1440;
 
 //! initial proto version, to be increased after version/verack negotiation
 static const int INIT_PROTO_VERSION = 209;

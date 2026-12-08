@@ -5,6 +5,9 @@
 #include "blocksignature.h"
 #include "crypto/pq/pqsig.h"
 #include "key.h"
+#include "main.h"
+#include "masternode.h"
+#include "consensus/validation.h"
 #include "pubkey.h"
 #include "policy/policy.h"
 #include "primitives/transaction.h"
@@ -51,8 +54,14 @@ struct PQWallet {
     /** Hybrid-sign input nIn of tx (which spends ScriptPubKey()). */
     PQScriptSig Sign(const CMutableTransaction& mtx, unsigned int nIn, int nHashType = SIGHASH_ALL) const
     {
+        return SignFor(mtx, nIn, ScriptPubKey(), nHashType);
+    }
+
+    /** Hybrid-sign input nIn of tx, which spends scriptCode. */
+    PQScriptSig SignFor(const CMutableTransaction& mtx, unsigned int nIn, const CScript& scriptCode, int nHashType = SIGHASH_ALL) const
+    {
         const CTransaction tx(mtx);
-        const uint256 sighash = SignatureHash(ScriptPubKey(), tx, nIn, nHashType, AMOUNT, SIGVERSION_BASE);
+        const uint256 sighash = SignatureHash(scriptCode, tx, nIn, nHashType, AMOUNT, SIGVERSION_BASE);
         PQScriptSig s;
         BOOST_REQUIRE(ecdsa.Sign(sighash, s.sigEcdsa));
         s.sigEcdsa.push_back((unsigned char)nHashType);
@@ -292,6 +301,182 @@ BOOST_AUTO_TEST_CASE(pq_block_signature)
     BOOST_REQUIRE(SignBlockWithKey(legacy, key));
     BOOST_CHECK(CheckBlockSignature(legacy, true, true, false));
     BOOST_CHECK(!CheckBlockSignature(legacy, true, true, true));
+}
+
+
+// ---------------------------------------------------------------------------
+// v5.5 post-quantum cold staking (spec 6b)
+// ---------------------------------------------------------------------------
+
+static CScript ColdScript(const PQWallet& staker, const PQWallet& owner)
+{
+    PQColdStakeKeys k;
+    k.algStaker = staker.alg;
+    k.hashStaker = PQKeyHash(staker.alg, staker.pkEcdsa, staker.pkPQ);
+    k.algOwner = owner.alg;
+    k.hashOwner = PQKeyHash(owner.alg, owner.pkEcdsa, owner.pkPQ);
+    return GetScriptForPQColdStake(k);
+}
+
+/** Coinstake spending a cold output: [marker, cold restake, (optional) last output]. */
+static CMutableTransaction ColdCoinstake(const CScript& cold, const CScript* last = nullptr, CAmount nLast = 0)
+{
+    CMutableTransaction mtx = SpendingTx();
+    mtx.vout.resize(2);
+    mtx.vout[0].SetEmpty();
+    mtx.vout[1].nValue = AMOUNT;
+    mtx.vout[1].scriptPubKey = cold;
+    if (last) {
+        mtx.vout.emplace_back(nLast, *last);
+    }
+    return mtx;
+}
+
+BOOST_AUTO_TEST_CASE(pq_coldstake_template)
+{
+    PQWallet staker(PQ_ALG_MLDSA44, 20), owner(PQ_ALG_SLHDSA128S, 21);
+    const CScript cold = ColdScript(staker, owner);
+    BOOST_CHECK_EQUAL(cold.size(), 69U);
+    BOOST_CHECK(cold[0] == OP_PQCOLDSTAKE && cold[1] == OP_1 && cold[35] == OP_2);
+
+    PQColdStakeKeys k;
+    BOOST_CHECK(MatchPayToPQColdStake(cold, k));
+    BOOST_CHECK(k.algStaker == PQ_ALG_MLDSA44 && k.algOwner == PQ_ALG_SLHDSA128S);
+    BOOST_CHECK(k.hashOwner == PQKeyHash(owner.alg, owner.pkEcdsa, owner.pkPQ));
+
+    txnouttype type;
+    std::vector<std::vector<unsigned char>> sol;
+    BOOST_CHECK(Solver(cold, type, sol));
+    BOOST_CHECK_EQUAL(type, TX_PQ_COLDSTAKE);
+    BOOST_CHECK(IsStandard(cold, type));
+    BOOST_CHECK(!MatchPayToPQColdStake(staker.ScriptPubKey(), k));
+
+    // Unknown algorithm in either slot: not standard, and unspendable.
+    PQColdStakeKeys k3 = k;
+    k3.algOwner = 3;
+    const CScript cold3 = GetScriptForPQColdStake(k3);
+    BOOST_CHECK(Solver(cold3, type, sol));
+    BOOST_CHECK(!IsStandard(cold3, type));
+    CMutableTransaction mtx = SpendingTx();
+    BOOST_CHECK_EQUAL(Verify(mtx, BuildPQScriptSig(staker.SignFor(mtx, 0, cold3)), cold3), SCRIPT_ERR_PQ_ALGORITHM);
+}
+
+BOOST_AUTO_TEST_CASE(pq_coldstake_owner_spends_freely)
+{
+    PQWallet staker(PQ_ALG_MLDSA44, 22), owner(PQ_ALG_MLDSA44, 23);
+    const CScript cold = ColdScript(staker, owner);
+    CMutableTransaction mtx = SpendingTx(); // an ordinary payment to OP_TRUE
+    BOOST_CHECK_EQUAL(Verify(mtx, BuildPQScriptSig(owner.SignFor(mtx, 0, cold)), cold), SCRIPT_ERR_OK);
+    // A stranger's keys: rejected.
+    PQWallet other(PQ_ALG_MLDSA44, 24);
+    BOOST_CHECK_EQUAL(Verify(mtx, BuildPQScriptSig(other.SignFor(mtx, 0, cold)), cold), SCRIPT_ERR_PQ_KEYHASH);
+}
+
+BOOST_AUTO_TEST_CASE(pq_coldstake_staker_rules)
+{
+    PQWallet staker(PQ_ALG_MLDSA44, 25), owner(PQ_ALG_SLHDSA128S, 26);
+    const CScript cold = ColdScript(staker, owner);
+    const CScript mine = staker.ScriptPubKey();
+
+    // Outside a coinstake the staker cannot spend.
+    CMutableTransaction pay = SpendingTx();
+    BOOST_CHECK_EQUAL(Verify(pay, BuildPQScriptSig(staker.SignFor(pay, 0, cold)), cold), SCRIPT_ERR_PQ_COLDSTAKE);
+
+    // A coinstake that restakes to the same script: valid (with or without a last free output).
+    CMutableTransaction cs = ColdCoinstake(cold);
+    BOOST_CHECK_EQUAL(Verify(cs, BuildPQScriptSig(staker.SignFor(cs, 0, cold)), cold), SCRIPT_ERR_OK);
+    CMutableTransaction cs3 = ColdCoinstake(cold, &mine, 1 * COIN);
+    BOOST_CHECK_EQUAL(Verify(cs3, BuildPQScriptSig(staker.SignFor(cs3, 0, cold)), cold), SCRIPT_ERR_OK);
+
+    // vout[1] to the staker's own address: rejected.
+    CMutableTransaction steal = ColdCoinstake(mine);
+    BOOST_CHECK_EQUAL(Verify(steal, BuildPQScriptSig(staker.SignFor(steal, 0, cold)), cold), SCRIPT_ERR_PQ_COLDSTAKE);
+
+    // A middle output elsewhere: rejected.
+    CMutableTransaction mid = ColdCoinstake(cold, &mine, 1 * COIN);
+    mid.vout.emplace_back(1 * COIN, cold);
+    BOOST_CHECK_EQUAL(Verify(mid, BuildPQScriptSig(staker.SignFor(mid, 0, cold)), cold), SCRIPT_ERR_PQ_COLDSTAKE);
+
+    // The legacy (PIVX 4) flaw: with only two outputs the restake output is never free.
+    CMutableTransaction two = ColdCoinstake(mine);
+    BOOST_CHECK(!CTransaction(two).CheckColdStakePQ(cold));
+}
+
+BOOST_AUTO_TEST_CASE(pq_coldstake_coinstake_values)
+{
+    PQWallet staker(PQ_ALG_MLDSA44, 27), owner(PQ_ALG_MLDSA44, 28);
+    const CScript cold = ColdScript(staker, owner);
+    const CScript mine = staker.ScriptPubKey();
+    const int nHeight = 1300000;
+    const CAmount nReward = CMasternode::GetBlockValue(nHeight);
+    const CAmount nMN = CMasternode::GetMasternodePayment(nHeight);
+    const CAmount nIn = AMOUNT;
+
+    // Honest: coins + staker's reward restaked, masternode paid in the last output.
+    CMutableTransaction ok = ColdCoinstake(cold, &mine, nMN);
+    ok.vout[1].nValue = nIn + nReward - nMN;
+    CValidationState s1;
+    BOOST_CHECK(CheckPQColdStakeCoinstake(CTransaction(ok), nIn, nHeight, s1));
+
+    // No masternode output: everything restaked.
+    CMutableTransaction all = ColdCoinstake(cold);
+    all.vout[1].nValue = nIn + nReward;
+    CValidationState s2;
+    BOOST_CHECK(CheckPQColdStakeCoinstake(CTransaction(all), nIn, nHeight, s2));
+
+    // The free output takes more than the masternode payment: rejected.
+    CMutableTransaction greedy = ColdCoinstake(cold, &mine, nMN + 1);
+    greedy.vout[1].nValue = nIn + nReward - nMN - 1;
+    CValidationState s3;
+    BOOST_CHECK(!CheckPQColdStakeCoinstake(CTransaction(greedy), nIn, nHeight, s3));
+    BOOST_CHECK_EQUAL(s3.GetRejectReason(), "bad-cs-pqcold-free");
+
+    // Restaking less than coins + staker's reward: rejected.
+    CMutableTransaction shrink = ColdCoinstake(cold, &mine, nMN);
+    shrink.vout[1].nValue = nIn - 1 * COIN;
+    CValidationState s4;
+    BOOST_CHECK(!CheckPQColdStakeCoinstake(CTransaction(shrink), nIn, nHeight, s4));
+    BOOST_CHECK_EQUAL(s4.GetRejectReason(), "bad-cs-pqcold-amount");
+
+    // A middle output elsewhere: rejected.
+    CMutableTransaction mid = ColdCoinstake(cold, &mine, 1);
+    mid.vout.emplace_back(nMN, mine);
+    CValidationState s5;
+    BOOST_CHECK(!CheckPQColdStakeCoinstake(CTransaction(mid), nIn, nHeight, s5));
+    BOOST_CHECK_EQUAL(s5.GetRejectReason(), "bad-cs-pqcold-output");
+
+    // Not a cold restake (vout[1] elsewhere): the rule does not apply.
+    CMutableTransaction normal = ColdCoinstake(mine);
+    CValidationState s6;
+    BOOST_CHECK(CheckPQColdStakeCoinstake(CTransaction(normal), nIn, nHeight, s6));
+}
+
+BOOST_AUTO_TEST_CASE(pq_coldstake_block_signature)
+{
+    PQWallet staker(PQ_ALG_MLDSA44, 29), owner(PQ_ALG_SLHDSA128S, 30);
+    const CScript cold = ColdScript(staker, owner);
+    CBlock block;
+    block.nVersion = 7;
+    block.nTime = 2000000000;
+    CMutableTransaction coinbase;
+    coinbase.vin.resize(1);
+    coinbase.vin[0].prevout.SetNull();
+    coinbase.vout.resize(1);
+    coinbase.vout[0].SetEmpty();
+    CMutableTransaction cs = ColdCoinstake(cold);
+    cs.vin[0].scriptSig = BuildPQScriptSig(staker.SignFor(cs, 0, cold));
+    block.vtx.push_back(CTransaction(coinbase));
+    block.vtx.push_back(CTransaction(cs));
+
+    BOOST_REQUIRE(SignBlockPQ(block, staker.alg, staker.ecdsa, staker.skPQ));
+    BOOST_CHECK(CheckBlockSignature(block, true, true, false));
+    BOOST_CHECK(CheckBlockSignature(block, true, true, true));
+    BOOST_CHECK(!CheckBlockSignature(block, true, false, false));
+
+    // Signed by keys that are not the ones revealed in the coinstake input.
+    CBlock bad = block;
+    BOOST_REQUIRE(SignBlockPQ(bad, owner.alg, owner.ecdsa, owner.skPQ));
+    BOOST_CHECK(!CheckBlockSignature(bad, true, true, false));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -212,6 +212,9 @@ bool LoadBlockIndex(std::string& strError);
 void UnloadBlockIndex();
 /** See whether the protocol update is enforced for connected nodes */
 int ActiveProtocol();
+
+/** v5.5: value rules of a coinstake that restakes to an OP_PQCOLDSTAKE script (spec 6b). */
+bool CheckPQColdStakeCoinstake(const CTransaction& tx, CAmount nValueIn, int nHeight, CValidationState& state);
 /** Process protocol messages received from a given node */
 bool ProcessMessages(CNode* pfrom, CConnman& connman, std::atomic<bool>& interrupt);
 /**

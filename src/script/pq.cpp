@@ -51,6 +51,25 @@ CScript GetScriptForPQ(unsigned char alg, const uint256& keyhash)
     return script;
 }
 
+CScript GetScriptForPQColdStake(const PQColdStakeKeys& keys)
+{
+    CScript script;
+    script << OP_PQCOLDSTAKE << CScript::EncodeOP_N(keys.algStaker) << ToByteVector(keys.hashStaker)
+           << CScript::EncodeOP_N(keys.algOwner) << ToByteVector(keys.hashOwner);
+    return script;
+}
+
+bool MatchPayToPQColdStake(const CScript& script, PQColdStakeKeys& keys)
+{
+    if (script.size() != 69 || script[0] != OP_PQCOLDSTAKE || script[2] != 32 || script[36] != 32) return false;
+    if (script[1] < OP_1 || script[1] > OP_16 || script[35] < OP_1 || script[35] > OP_16) return false;
+    keys.algStaker = (unsigned char)CScript::DecodeOP_N((opcodetype)script[1]);
+    std::copy(script.begin() + 3, script.begin() + 35, keys.hashStaker.begin());
+    keys.algOwner = (unsigned char)CScript::DecodeOP_N((opcodetype)script[35]);
+    std::copy(script.begin() + 37, script.end(), keys.hashOwner.begin());
+    return true;
+}
+
 bool MatchPayToPQ(const CScript& script, unsigned char& alg, uint256& keyhash)
 {
     if (script.size() != 35 || script[0] != OP_PQCHECK || script[2] != 32) return false;

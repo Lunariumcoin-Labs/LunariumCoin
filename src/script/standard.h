@@ -54,6 +54,7 @@ enum txnouttype
     TX_NULL_DATA,
     TX_COLDSTAKE_LEGACY,
     TX_PQ,              //!< v5.5 OP_PQCHECK output; solutions: {alg}, {keyhash}
+    TX_PQ_COLDSTAKE,    //!< v5.5 OP_PQCOLDSTAKE; solutions: {alg_staker}, {staker hash}, {alg_owner}, {owner hash}
 };
 
 class CNoDestination {

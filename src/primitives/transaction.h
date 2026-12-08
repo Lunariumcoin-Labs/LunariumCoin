@@ -296,6 +296,9 @@ public:
 
     bool IsCoinStake() const;
     bool CheckColdStakeLegacy(const CScript& script) const;
+    //! v5.5 OP_PQCOLDSTAKE staker path: coinstake whose outputs, except the marker and
+    //! an optional last (masternode) output, all pay to script.
+    bool CheckColdStakePQ(const CScript& script) const;
     bool HasP2CSOutputs() const;
     
     friend bool operator==(const CTransaction& a, const CTransaction& b)
