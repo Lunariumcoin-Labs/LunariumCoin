@@ -505,7 +505,9 @@ UniValue getnewpqaddress(const JSONRPCRequest& request)
         else if (type != "standard")
             throw JSONRPCError(RPC_INVALID_PARAMETER, "type must be \"standard\" or \"vault\"");
     }
-    EnsureWalletIsUnlocked();
+    // New keys are not drawn from a keypool, so the wallet must be unlocked; unlocked for staking
+    // only is enough (receiving needs no spending rights, same as getnewaddress).
+    EnsureWalletIsUnlocked(true);
     CTxDestination dest;
     PairResult r = pwalletMain->getNewPQAddress(dest, label, alg);
     if (!r.result)
