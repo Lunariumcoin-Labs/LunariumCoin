@@ -688,9 +688,12 @@ UniValue undelegatestakepq(const JSONRPCRequest& request)
 
     // Our delegated outputs, grouped by owner address (each group is one transaction back to it).
     std::map<CTxDestination, std::vector<std::pair<COutPoint, CAmount>>> mapByOwner;
+    int nMaturing = 0, nMaturityLeft = 0;
     for (const auto& it : pwalletMain->mapWallet) {
         const CWalletTx& wtx = it.second;
         if (wtx.GetDepthInMainChain() < 1) continue;
+        // A restake (coinstake) output can only be spent once it has matured.
+        const int nToMaturity = wtx.GetBlocksToMaturity();
         for (unsigned int i = 0; i < wtx.vout.size(); i++) {
             PQColdStakeKeys keys;
             if (!MatchPayToPQColdStake(wtx.vout[i].scriptPubKey, keys)) continue;
@@ -698,9 +701,12 @@ UniValue undelegatestakepq(const JSONRPCRequest& request)
             if (pwalletMain->IsSpent(it.first, i)) continue;
             const COutPoint out(it.first, i);
             if (!setWanted.empty() && !setWanted.count(out)) continue;
+            if (nToMaturity > 0) { nMaturing++; nMaturityLeft = std::max(nMaturityLeft, nToMaturity); continue; }
             mapByOwner[CPQDestination(keys.algOwner, keys.hashOwner)].emplace_back(out, wtx.vout[i].nValue);
         }
     }
+    if (mapByOwner.empty() && nMaturing > 0)
+        throw JSONRPCError(RPC_WALLET_ERROR, strprintf("The delegated coins were just staked and are still maturing (%d output(s), %d block(s) left)", nMaturing, nMaturityLeft));
     if (mapByOwner.empty())
         throw JSONRPCError(RPC_INVALID_PARAMETER, setWanted.empty() ? "This wallet has no delegated coins" : "None of these outputs is a delegation owned by this wallet");
 
@@ -764,7 +770,8 @@ UniValue listcoldutxospq(const JSONRPCRequest& request)
             "    \"confirmations\": n,         (numeric) The number of confirmations\n"
             "    \"role\": \"owner|staker\",    (string) Our part in this output\n"
             "    \"owner_address\": \"Lq...\",  (string) The address that can spend the coins\n"
-            "    \"staker_address\": \"Lq...\"  (string) The address that stakes them\n"
+            "    \"staker_address\": \"Lq...\", (string) The address that stakes them\n"
+            "    \"blocks_to_maturity\": n     (numeric) Blocks left before a restaked output can be spent (0 = spendable)\n"
             "  }\n"
             "  ,...\n"
             "]\n"
@@ -796,6 +803,7 @@ UniValue listcoldutxospq(const JSONRPCRequest& request)
             entry.pushKV("role", mine == ISMINE_SPENDABLE ? "owner" : "staker");
             entry.pushKV("owner_address", EncodeDestination(CPQDestination(keys.algOwner, keys.hashOwner)));
             entry.pushKV("staker_address", EncodeDestination(CPQDestination(keys.algStaker, keys.hashStaker)));
+            entry.pushKV("blocks_to_maturity", std::max(0, wtx.GetBlocksToMaturity()));
             results.push_back(entry);
         }
     }
