@@ -55,9 +55,11 @@ unsigned int GetP2SHSigOpCount(const CTransaction& tx, const CCoinsViewCache& in
 
 uint64_t GetTxSighashCost(const CTransaction& tx)
 {
+    // Size of the transaction with every scriptSig blanked (each one then
+    // serializes as a single zero length byte).
     uint64_t nScriptSigBytes = 0;
     for (const CTxIn& txin : tx.vin)
-        nScriptSigBytes += txin.scriptSig.size();
+        nScriptSigBytes += GetSizeOfCompactSize(txin.scriptSig.size()) + txin.scriptSig.size() - 1;
     const uint64_t nSize = ::GetSerializeSize(tx, SER_NETWORK, PROTOCOL_VERSION);
     const uint64_t nStripped = nSize > nScriptSigBytes ? nSize - nScriptSigBytes : 0;
     return (uint64_t)tx.vin.size() * nStripped;

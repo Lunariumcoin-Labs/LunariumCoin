@@ -22,7 +22,7 @@ bool CheckTransaction(const CTransaction& tx, CValidationState& state);
 /**
  * Legacy signature-hash work of a transaction: each input hashes the transaction
  * without the other inputs' scriptSigs, so the cost is
- *   inputs x (serialized size - total scriptSig bytes).
+ *   inputs x (serialized size with every scriptSig blanked).
  */
 uint64_t GetTxSighashCost(const CTransaction& tx);
 /**

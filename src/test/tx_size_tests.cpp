@@ -54,9 +54,9 @@ BOOST_AUTO_TEST_CASE(sighash_cost)
     CMutableTransaction a = MakeTx(10, 100, 0);
     CMutableTransaction b = MakeTx(10, 500, 0);
     BOOST_CHECK(GetTxSighashCost(CTransaction(a)) == GetTxSighashCost(CTransaction(b)));
-    uint64_t nScriptSigs = 0;
-    for (const CTxIn& in : a.vin) nScriptSigs += in.scriptSig.size();
-    BOOST_CHECK(GetTxSighashCost(CTransaction(a)) == 10 * (Size(a) - nScriptSigs));
+    CMutableTransaction blank = a;
+    for (CTxIn& in : blank.vin) in.scriptSig = CScript();
+    BOOST_CHECK(GetTxSighashCost(CTransaction(a)) == 10 * (uint64_t)Size(blank));
 }
 
 BOOST_AUTO_TEST_CASE(size_before_v55)
