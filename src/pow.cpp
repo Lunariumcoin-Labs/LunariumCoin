@@ -20,8 +20,10 @@
 
 unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader* pblock)
 {
+    // regtest: fixed easiest target. The regtest genesis nBits 0x1fffffff has the compact sign bit set,
+    // so copying it gave every block zero work and the chain never moved past the genesis block.
     if (Params().IsRegTestNet())
-        return pindexLast->nBits;
+        return Params().GetConsensus().powLimit.GetCompact();
 
     /* current difficulty formula, lunariumcoin - DarkGravity v3, written by Evan Duffield - evan@dashpay.io */
     const CBlockIndex* BlockLastSolved = pindexLast;
