@@ -423,6 +423,9 @@ libbitcoin_common_a_SOURCES = \
   crypto/pq/slhdsa/slh_var.h \
   crypto/pq/pqsig.cpp \
   crypto/pq/pqsig.h \
+  crypto/pq/pqsig_sign.cpp \
+  script/pq.cpp \
+  script/pq.h \
   $(BITCOIN_CORE_H)
 
 # util: shared between all executables.
@@ -554,6 +557,22 @@ libbitcoinconsensus_la_SOURCES = \
   script/script.cpp \
   script/interpreter.cpp \
   script/bitcoinconsensus.cpp \
+  crypto/pq/mldsa44/fips202.c \
+  crypto/pq/mldsa44/ntt.c \
+  crypto/pq/mldsa44/packing.c \
+  crypto/pq/mldsa44/poly.c \
+  crypto/pq/mldsa44/polyvec.c \
+  crypto/pq/mldsa44/reduce.c \
+  crypto/pq/mldsa44/rounding.c \
+  crypto/pq/mldsa44/sign.c \
+  crypto/pq/mldsa44/symmetric-shake.c \
+  crypto/pq/slhdsa/sha2_256.c \
+  crypto/pq/slhdsa/sha2_512.c \
+  crypto/pq/slhdsa/slh_dsa.c \
+  crypto/pq/slhdsa/slh_sha2.c \
+  crypto/pq/pqsig.cpp \
+  crypto/pq/pqrand_null.cpp \
+  script/pq.cpp \
   uint256.cpp \
   blob_uint256.cpp \
   utilstrencodings.cpp
@@ -566,6 +585,7 @@ libbitcoinconsensus_la_LDFLAGS = $(AM_LDFLAGS) -no-undefined $(RELDFLAGS)
 libbitcoinconsensus_la_LIBADD = $(LIBSECP256K1)
 libbitcoinconsensus_la_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/obj -I$(srcdir)/secp256k1/include -DBUILD_BITCOIN_INTERNAL
 libbitcoinconsensus_la_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libbitcoinconsensus_la_CFLAGS = $(AM_CFLAGS) $(PIE_FLAGS) -std=c99
 
 endif
 #

@@ -54,6 +54,14 @@ typedef enum ScriptError_t
     /* softfork safeness */
     SCRIPT_ERR_DISCOURAGE_UPGRADABLE_NOPS,
 
+    /* v5.5 post-quantum outputs */
+    SCRIPT_ERR_PQ_ALGORITHM,
+    SCRIPT_ERR_PQ_SCRIPTSIG,
+    SCRIPT_ERR_PQ_KEYHASH,
+    SCRIPT_ERR_PQ_HASHTYPE,
+    SCRIPT_ERR_PQ_ECDSA_SIG,
+    SCRIPT_ERR_PQ_SIG,
+
     SCRIPT_ERR_ERROR_COUNT
 } ScriptError;
 

@@ -71,6 +71,18 @@ const char* ScriptErrorString(const ScriptError serror)
             return "NOPx reserved for soft-fork upgrades";
         case SCRIPT_ERR_PUBKEYTYPE:
             return "Public key is neither compressed or uncompressed";
+        case SCRIPT_ERR_PQ_ALGORITHM:
+            return "Unknown post-quantum algorithm";
+        case SCRIPT_ERR_PQ_SCRIPTSIG:
+            return "Malformed post-quantum scriptSig";
+        case SCRIPT_ERR_PQ_KEYHASH:
+            return "Post-quantum keys do not match the output";
+        case SCRIPT_ERR_PQ_HASHTYPE:
+            return "Post-quantum signature hash types differ or are invalid";
+        case SCRIPT_ERR_PQ_ECDSA_SIG:
+            return "Post-quantum output: ECDSA signature invalid";
+        case SCRIPT_ERR_PQ_SIG:
+            return "Post-quantum output: post-quantum signature invalid";
         case SCRIPT_ERR_UNKNOWN_ERROR:
         case SCRIPT_ERR_ERROR_COUNT:
         default: break;

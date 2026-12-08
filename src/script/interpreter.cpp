@@ -13,6 +13,8 @@
 #include "crypto/sha256.h"
 #include "pubkey.h"
 #include "script/script.h"
+#include "script/pq.h"
+#include "crypto/pq/pqsig.h"
 #include "uint256.h"
 
 
@@ -1214,6 +1216,23 @@ bool TransactionSignatureChecker::CheckSig(const std::vector<unsigned char>& vch
     return true;
 }
 
+bool TransactionSignatureChecker::CheckPQSig(unsigned char alg, const std::vector<unsigned char>& sigPQIn, const std::vector<unsigned char>& pkPQ, const CScript& scriptCode) const
+{
+    std::vector<unsigned char> sigPQ(sigPQIn);
+    if (sigPQ.empty())
+        return false;
+    const int nHashType = sigPQ.back();
+    sigPQ.pop_back();
+    const uint256 sighash = SignatureHash(scriptCode, *txTo, nIn, nHashType, amount, SIGVERSION_BASE, this->precomTxData);
+    switch (alg) {
+    case PQ_ALG_MLDSA44:
+        return pqsig::MLDSA44_Verify(pkPQ, sighash.begin(), sighash.size(), PQ_TX_CONTEXT, sigPQ);
+    case PQ_ALG_SLHDSA128S:
+        return pqsig::SLHDSA128s_Verify(pkPQ, sighash.begin(), sighash.size(), PQ_TX_CONTEXT, sigPQ);
+    }
+    return false;
+}
+
 bool TransactionSignatureChecker::CheckLockTime(const CScriptNum& nLockTime) const
 {
     // There are two times of nLockTime: lock-by-blockheight
@@ -1251,9 +1270,56 @@ bool TransactionSignatureChecker::CheckLockTime(const CScriptNum& nLockTime) con
 }
 
 
+/**
+ * v5.5: spend of an OP_PQCHECK output. Both halves of the hybrid signature must be
+ * valid, over the same sighash and hash type, by the keys committed in the output.
+ */
+static bool VerifyPQInput(const CScript& scriptSig, unsigned char alg, const uint256& keyhash, const CScript& scriptPubKey,
+                          unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror)
+{
+    if (!IsKnownPQAlgorithm(alg))
+        return set_error(serror, SCRIPT_ERR_PQ_ALGORITHM);
+
+    PQScriptSig in;
+    if (!ParsePQScriptSig(scriptSig, in))
+        return set_error(serror, SCRIPT_ERR_PQ_SCRIPTSIG);
+    if (in.pkEcdsa.size() != PQ_ECDSA_PUBKEY_SIZE || in.pkPQ.size() != PQPubKeySize(alg) ||
+        in.sigPQ.size() != PQSigSize(alg) + 1 || in.sigEcdsa.empty())
+        return set_error(serror, SCRIPT_ERR_PQ_SCRIPTSIG);
+
+    if (PQKeyHash(alg, in.pkEcdsa, in.pkPQ) != keyhash)
+        return set_error(serror, SCRIPT_ERR_PQ_KEYHASH);
+
+    // Same hash type on both signatures, and only the defined ones.
+    const unsigned char nHashType = in.sigEcdsa.back();
+    if (in.sigPQ.back() != nHashType)
+        return set_error(serror, SCRIPT_ERR_PQ_HASHTYPE);
+    const unsigned char nBaseType = nHashType & (~(SIGHASH_ANYONECANPAY));
+    if (nBaseType < SIGHASH_ALL || nBaseType > SIGHASH_SINGLE)
+        return set_error(serror, SCRIPT_ERR_PQ_HASHTYPE);
+
+    // ECDSA half: always strict DER and low S, whatever the other flags say.
+    if (!CheckSignatureEncoding(in.sigEcdsa, flags | SCRIPT_VERIFY_DERSIG | SCRIPT_VERIFY_LOW_S | SCRIPT_VERIFY_STRICTENC, serror))
+        return false;
+    if (!checker.CheckSig(in.sigEcdsa, in.pkEcdsa, scriptPubKey, SIGVERSION_BASE))
+        return set_error(serror, SCRIPT_ERR_PQ_ECDSA_SIG);
+
+    if (!checker.CheckPQSig(alg, in.sigPQ, in.pkPQ, scriptPubKey))
+        return set_error(serror, SCRIPT_ERR_PQ_SIG);
+
+    return set_success(serror);
+}
+
 bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror)
 {
     set_error(serror, SCRIPT_ERR_UNKNOWN_ERROR);
+
+    if (flags & SCRIPT_VERIFY_PQ) {
+        unsigned char alg;
+        uint256 keyhash;
+        if (MatchPayToPQ(scriptPubKey, alg, keyhash))
+            return VerifyPQInput(scriptSig, alg, keyhash, scriptPubKey, flags, checker, serror);
+    }
 
     if ((flags & SCRIPT_VERIFY_SIGPUSHONLY) != 0 && !scriptSig.IsPushOnly()) {
         return set_error(serror, SCRIPT_ERR_SIG_PUSHONLY);

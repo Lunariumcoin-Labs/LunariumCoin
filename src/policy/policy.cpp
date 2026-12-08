@@ -10,6 +10,7 @@
 
 #include "consensus/tx_verify.h" // for IsFinal()
 #include "main.h"
+#include "script/pq.h"
 #include "tinyformat.h"
 #include "util.h"
 #include "utilstrencodings.h"
@@ -52,6 +53,9 @@ bool IsStandard(const CScript& scriptPubKey, txnouttype& whichType)
         if (n < 1 || n > 3)
             return false;
         if (m < 1 || m > n)
+            return false;
+    } else if (whichType == TX_PQ) {
+        if (vSolutions.empty() || vSolutions[0].size() != 1 || !IsKnownPQAlgorithm(vSolutions[0][0]))
             return false;
     } else if (whichType == TX_NULL_DATA &&
                (!GetBoolArg("-datacarrier", DEFAULT_ACCEPT_DATACARRIER) || scriptPubKey.size() > nMaxDatacarrierBytes))
@@ -101,6 +105,10 @@ bool IsStandardTx(const CTransaction& tx, std::string& reason)
         return false;
     }
 
+    // v5.5: post-quantum outputs and their larger scriptSigs are only relayed once
+    // the upgrade applies to the next block.
+    const bool fPQ = Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ);
+
     for (const CTxIn& txin : tx.vin) {
 
         // Biggest 'standard' txin is a 15-of-15 P2SH multisig with compressed
@@ -110,7 +118,9 @@ bool IsStandardTx(const CTransaction& tx, std::string& reason)
         // future-proofing. That's also enough to spend a 20-of-20
         // CHECKMULTISIG scriptPubKey, though such a scriptPubKey is not
         // considered standard)
-        if (txin.scriptSig.size() > 1650) {
+        // A post-quantum vault input (SLH-DSA) is about 8 KB; AreInputsStandard() checks
+        // that only inputs spending OP_PQCHECK outputs use more than 1650 bytes.
+        if (txin.scriptSig.size() > (fPQ ? MAX_STANDARD_PQ_SCRIPTSIG_SIZE : 1650)) {
             reason = "scriptsig-size";
             return false;
         }
@@ -125,6 +135,11 @@ bool IsStandardTx(const CTransaction& tx, std::string& reason)
     for (const CTxOut& txout : tx.vout) {
         if (!::IsStandard(txout.scriptPubKey, whichType)) {
             reason = "scriptpubkey";
+            return false;
+        }
+
+        if (whichType == TX_PQ && !fPQ) {
+            reason = "pq-output-premature";
             return false;
         }
 
@@ -162,6 +177,13 @@ bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
         const CScript& prevScript = prev.scriptPubKey;
         if (!Solver(prevScript, whichType, vSolutions))
             return false;
+        // OP_PQCHECK inputs are fully format-checked by consensus (VerifyPQInput);
+        // their pushes exceed the generic interpreter's element size, so skip it here.
+        if (whichType == TX_PQ)
+            continue;
+        if (tx.vin[i].scriptSig.size() > 1650)
+            return false;
+
         int nArgsExpected = ScriptSigArgsExpected(whichType, vSolutions);
         if (nArgsExpected < 0)
             return false;

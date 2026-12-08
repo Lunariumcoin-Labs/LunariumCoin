@@ -169,6 +169,7 @@ enum opcodetype
     OP_CHECKLOCKTIMEVERIFY = OP_NOP2,
     OP_NOP3 = 0xb2,
     OP_NOP4 = 0xb3,
+    OP_PQCHECK = OP_NOP4, //!< v5.5: post-quantum output template (see script/pq.h)
     OP_NOP5 = 0xb4,
     OP_NOP6 = 0xb5,
     OP_NOP7 = 0xb6,

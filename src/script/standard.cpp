@@ -9,6 +9,7 @@
 
 #include "pubkey.h"
 #include "script/script.h"
+#include "script/pq.h"
 #include "util.h"
 #include "utilstrencodings.h"
 
@@ -29,6 +30,7 @@ const char* GetTxnOutputType(txnouttype t)
     case TX_MULTISIG: return "multisig";
     case TX_NULL_DATA: return "nulldata";
     case TX_COLDSTAKE_LEGACY: return "coldstake_legacy";
+    case TX_PQ: return "postquantum";
     }
     return NULL;
 }
@@ -129,6 +131,17 @@ bool Solver(const CScript& scriptPubKey, txnouttype& typeRet, std::vector<std::v
         return true;
     }
 
+    {
+        unsigned char alg;
+        uint256 keyhash;
+        if (MatchPayToPQ(scriptPubKey, alg, keyhash)) {
+            typeRet = TX_PQ;
+            vSolutionsRet.push_back({alg});
+            vSolutionsRet.push_back(ToByteVector(keyhash));
+            return true;
+        }
+    }
+
     std::vector<unsigned char> data1;
     if (MatchPayToColdStaking(scriptPubKey, data, data1)) {
         typeRet = TX_COLDSTAKE_LEGACY;
@@ -169,6 +182,8 @@ int ScriptSigArgsExpected(txnouttype t, const std::vector<std::vector<unsigned c
         return vSolutions[0][0] + 1;
     case TX_SCRIPTHASH:
         return 1; // doesn't include args needed by the script
+    case TX_PQ:
+        return 4; // sig_ecdsa pk_ecdsa sig_pq pk_pq
     }
     return -1;
 }

@@ -82,7 +82,11 @@ enum
     // Verify CHECKLOCKTIMEVERIFY
     //
     // See BIP65 for details.
-    SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY = (1U << 9)
+    SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY = (1U << 9),
+
+    // v5.5: validate OP_PQCHECK outputs natively (script/pq.h). Set from UPGRADE_V55_PQ.
+    // Without it the template is OP_NOP4 followed by data, as for nodes before v5.5.
+    SCRIPT_VERIFY_PQ = (1U << 10)
 };
 
 bool CheckSignatureEncoding(const std::vector<unsigned char> &vchSig, unsigned int flags, ScriptError* serror);
@@ -120,6 +124,12 @@ public:
          return false;
     }
 
+    /** v5.5: verify the post-quantum half of a PQ input (sigPQ ends with the hash type byte). */
+    virtual bool CheckPQSig(unsigned char alg, const std::vector<unsigned char>& sigPQ, const std::vector<unsigned char>& pkPQ, const CScript& scriptCode) const
+    {
+         return false;
+    }
+
     virtual ~BaseSignatureChecker() {}
 };
 
@@ -140,6 +150,7 @@ public:
 
     bool CheckSig(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override ;
     bool CheckLockTime(const CScriptNum& nLockTime) const override;
+    bool CheckPQSig(unsigned char alg, const std::vector<unsigned char>& sigPQ, const std::vector<unsigned char>& pkPQ, const CScript& scriptCode) const override;
     bool CheckColdStakeLegacy(const CScript& script) const override {
         return txTo->CheckColdStakeLegacy(script);
     }

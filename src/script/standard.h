@@ -52,7 +52,8 @@ enum txnouttype
     TX_SCRIPTHASH,
     TX_MULTISIG,
     TX_NULL_DATA,
-    TX_COLDSTAKE_LEGACY
+    TX_COLDSTAKE_LEGACY,
+    TX_PQ,              //!< v5.5 OP_PQCHECK output; solutions: {alg}, {keyhash}
 };
 
 class CNoDestination {

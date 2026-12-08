@@ -347,7 +347,10 @@ CBlockTemplate* CreateNewBlock(const CScript& scriptPubKeyIn, CWallet* pwallet, 
 
             CValidationState state;
             PrecomputedTransactionData precomTxData(tx);
-            if (!CheckInputs(tx, state, view, true, MANDATORY_SCRIPT_VERIFY_FLAGS, true, precomTxData))
+            unsigned int nTemplateFlags = MANDATORY_SCRIPT_VERIFY_FLAGS;
+            if (consensus.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_V55_PQ))
+                nTemplateFlags |= SCRIPT_VERIFY_PQ;
+            if (!CheckInputs(tx, state, view, true, nTemplateFlags, true, precomTxData))
                 continue;
 
             UpdateCoins(tx, view, nHeight);

@@ -1038,9 +1038,13 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState &state, const C
 
         // Check against previous transactions
         // This is done last to help prevent CPU exhaustion denial-of-service attacks.
+        // v5.5 rules apply to the block this transaction would go into.
+        const bool fPQIsActivated = consensus.NetworkUpgradeActive(chainHeight + 1, Consensus::UPGRADE_V55_PQ);
         int flags = STANDARD_SCRIPT_VERIFY_FLAGS;
         if (fCLTVIsActivated)
             flags |= SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY;
+        if (fPQIsActivated)
+            flags |= SCRIPT_VERIFY_PQ;
 
         PrecomputedTransactionData precomTxData(tx);
         if (!CheckInputs(tx, state, view, true, flags, true, precomTxData)) {
@@ -1059,6 +1063,8 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState &state, const C
         flags = MANDATORY_SCRIPT_VERIFY_FLAGS;
         if (fCLTVIsActivated)
             flags |= SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY;
+        if (fPQIsActivated)
+            flags |= SCRIPT_VERIFY_PQ;
         if (!CheckInputs(tx, state, view, true, flags, true, precomTxData)) {
             return error("%s: BUG! PLEASE REPORT THIS! ConnectInputs failed against MANDATORY but not STANDARD flags %s, %s",
                     __func__, hash.ToString(), FormatStateMessage(state));
@@ -1254,6 +1260,8 @@ bool AcceptableInputs(CTxMemPool& pool, CValidationState& state, const CTransact
         int flags = STANDARD_SCRIPT_VERIFY_FLAGS;
         if (fCLTVIsActivated)
             flags |= SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY;
+        if (consensus.NetworkUpgradeActive(chainActive.Tip()->nHeight + 1, Consensus::UPGRADE_V55_PQ))
+            flags |= SCRIPT_VERIFY_PQ;
 
         PrecomputedTransactionData precomTxData(tx);
         if (!CheckInputs(tx, state, view, false, flags, true, precomTxData)) {
@@ -2115,6 +2123,8 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
             unsigned int flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG;
             if (fCLTVIsActivated)
                 flags |= SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY;
+            if (consensus.NetworkUpgradeActive(pindex->nHeight, Consensus::UPGRADE_V55_PQ))
+                flags |= SCRIPT_VERIFY_PQ;
 
             bool fCacheResults = fJustCheck; /* Don't cache results if we're actually connecting blocks (still consult the cache, though) */
             if (!CheckInputs(tx, state, view, fScriptChecks, flags, fCacheResults, precomTxData[i], nScriptCheckThreads ? &vChecks : NULL))

@@ -42,6 +42,10 @@ static constexpr unsigned int STANDARD_SCRIPT_VERIFY_FLAGS = MANDATORY_SCRIPT_VE
                                                          SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_NOPS |
                                                          SCRIPT_VERIFY_LOW_S;
 
+/** v5.5: largest standard scriptSig of an input spending an OP_PQCHECK output
+ *  (SLH-DSA vault: 73 + 33 + 7857 + 32 bytes of data plus push opcodes). */
+static const unsigned int MAX_STANDARD_PQ_SCRIPTSIG_SIZE = 8100;
+
 /** For convenience, standard but not mandatory verify flags. */
 static constexpr unsigned int STANDARD_NOT_MANDATORY_VERIFY_FLAGS = STANDARD_SCRIPT_VERIFY_FLAGS & ~MANDATORY_SCRIPT_VERIFY_FLAGS;
 
