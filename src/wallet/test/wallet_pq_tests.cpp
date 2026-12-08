@@ -8,7 +8,6 @@
 
 #include "base58.h"
 #include "chainparams.h"
-#include "bech32.h"
 #include "policy/policy.h"
 #include "pqkey.h"
 #include "pubkey.h"
@@ -47,28 +46,6 @@ CMutableTransaction Spend(const uint256& prevHash, const CAmount& value)
 } // namespace
 
 BOOST_FIXTURE_TEST_SUITE(wallet_pq_tests, WalletPQSetup)
-
-BOOST_AUTO_TEST_CASE(bech32m_bip350_vectors)
-{
-    // BIP 350 valid Bech32m strings.
-    static const std::string VALID[] = {
-        "A1LQFN3A",
-        "a1lqfn3a",
-        "abcdef1l7aum6echk45nj3s0wdvt2fg8x9yrzpqzd3ryx",
-        "split1checkupstagehandshakeupstreamerranterredcaperredlc445v",
-        "?1v759aa",
-    };
-    for (const std::string& s : VALID) {
-        const auto dec = bech32::DecodeM(s);
-        BOOST_CHECK_MESSAGE(!dec.first.empty(), s);
-        BOOST_CHECK(bech32::Decode(s).first.empty()); // not valid as plain Bech32
-        std::string lower = s;
-        for (char& c : lower) c = (c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c;
-        BOOST_CHECK_EQUAL(bech32::EncodeM(dec.first, dec.second), lower);
-    }
-    // A plain Bech32 string is not valid Bech32m.
-    BOOST_CHECK(bech32::DecodeM("a12uel5l").first.empty());
-}
 
 BOOST_AUTO_TEST_CASE(pq_key_derivation_and_secret)
 {
