@@ -387,7 +387,11 @@ void CMasternodePayments::FillBlockPayee(CMutableTransaction& txNew, const CBloc
     } else {
         // removes the XLN coin supply mint if there is no masternode to pay
         if (fProofOfStake) {
-            txNew.vout[txNew.vout.size() - 1].nValue = blockValue - xlnCoinSupplyMint;
+            // The stake outputs already hold the staked coins plus the block reward (CreateCoinStake):
+            // only take the mint out. Setting the last output to the bare block value threw the staked
+            // coins of that output away (stake of 684 XLN -> output of 1 XLN) on every block that had
+            // no masternode to pay, which is every block right after the v5.5 upgrade.
+            txNew.vout[txNew.vout.size() - 1].nValue -= xlnCoinSupplyMint;
         } else {
             txNew.vout[0].nValue = blockValue - xlnCoinSupplyMint;
         }
