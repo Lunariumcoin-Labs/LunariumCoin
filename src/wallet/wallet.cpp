@@ -1015,7 +1015,9 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlockIndex
 
         bool fExisted = mapWallet.count(tx.GetHash()) != 0;
         if (fExisted && !fUpdate) return false;
-        if (fExisted || IsMine(tx) || IsFromMe(tx)) {
+        // v5.5 cold staking: also keep a transaction that spends coins delegated to us (the owner cancelling or
+        // moving them), or the staker wallet would keep listing, and trying to stake, outputs already spent.
+        if (fExisted || IsMine(tx) || IsFromMe(tx) || GetDebit(tx, ISMINE_COLD) > 0) {
 
             /* Check if any keys in the wallet keypool that were supposed to be unused
              * have appeared in a new transaction. If so, remove those keys from the keypool.
