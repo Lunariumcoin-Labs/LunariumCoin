@@ -77,9 +77,11 @@ isminetype IsMine(const CKeyStore& keystore, const CScript& scriptPubKey)
             return ISMINE_SPENDABLE;
         break;
     case TX_PQ_COLDSTAKE:
-        // Owner key: our coins. A staker-only key is not our balance (the staking code finds those).
+        // Owner key: our coins. A staker-only key can stake them but they are not our balance.
         if (keystore.HavePQKey(uint256(vSolutions[3])))
             return ISMINE_SPENDABLE;
+        if (keystore.HavePQKey(uint256(vSolutions[1])))
+            return ISMINE_COLD;
         break;
     case TX_MULTISIG: {
         // Only consider transactions "mine" if we own ALL the

@@ -1243,7 +1243,7 @@ bool CWallet::IsChange(const CTxOut& txout) const
     // a better way of identifying which outputs are 'the send' and which are
     // 'the change' will need to be implemented (maybe extend CWalletTx to remember
     // which output, if any, was change).
-    if (::IsMine(*this, txout.scriptPubKey)) {
+    if (::IsMine(*this, txout.scriptPubKey) & ISMINE_ALL) {
         CTxDestination address;
         if (!ExtractDestination(txout.scriptPubKey, address))
             return true;
@@ -1863,7 +1863,7 @@ bool CheckTXAvailability(const CWalletTx* pcoin, bool fOnlyConfirmed, int& nDept
     return true;
 }
 
-bool CWallet::GetMasternodeVinAndKeys(CTxIn& txinRet, CPubKey& pubKeyRet, CKey& keyRet, std::string strTxHash, std::string strOutputIndex, std::string& strError)
+bool CWallet::GetMasternodeVinAndKeys(CTxIn& txinRet, CPubKey& pubKeyRet, CKey& keyRet, std::string strTxHash, std::string strOutputIndex, std::string& strError, CPQKey* pqKeyRet)
 {
     // wait for reindex and/or import to finish
     if (fImporting || fReindex) return false;
@@ -1935,6 +1935,24 @@ bool CWallet::GetMasternodeVinAndKeys(CTxIn& txinRet, CPubKey& pubKeyRet, CKey& 
         return error("%s: tx %s not mine", __func__, strTxHash);
     }
 
+    // v5.5: collateral on a post-quantum (Lq...) address.
+    unsigned char pqAlg;
+    uint256 pqHash;
+    if (MatchPayToPQ(txOut.scriptPubKey, pqAlg, pqHash)) {
+        if (!pqKeyRet) {
+            strError = "Post-quantum (Lq...) collateral needs a post-quantum masternode key (createmasternodekey pq)";
+            return error("%s: %s", __func__, strError);
+        }
+        if (!GetPQKey(pqHash, *pqKeyRet)) {
+            strError = "Post-quantum collateral key not available (is the wallet unlocked?)";
+            return error("%s: %s", __func__, strError);
+        }
+        txinRet = CTxIn(txHash, nOutputIndex);
+        pubKeyRet = pqKeyRet->GetPubKey().pkEcdsa;
+        keyRet = pqKeyRet->GetEcdsaKey();
+        return true;
+    }
+
     return GetVinAndKeysFromOutput(
             COutput(&wtx, nOutputIndex, nDepth, true, true),
             txinRet,
@@ -1987,6 +2005,9 @@ bool CWallet::AvailableCoins(std::vector<COutput>* pCoins,      // --> populates
                 // Check If not mine
                 if (mine == ISMINE_NO) continue;
 
+                // Coins delegated to our staker key: only the staker may use them.
+                if (mine == ISMINE_COLD && nCoinType != STAKEABLE_COINS) continue;
+
                 if (fLegacyFrozen) {
                     unsigned char pqAlg;
                     uint256 pqHash;
@@ -2013,7 +2034,7 @@ bool CWallet::AvailableCoins(std::vector<COutput>* pCoins,      // --> populates
 
                 bool solvable = IsSolvable(*this, pcoin->vout[i].scriptPubKey);
 
-                bool spendable = ((mine & ISMINE_SPENDABLE) != ISMINE_NO) ||
+                bool spendable = ((mine & ISMINE_SPENDABLE) != ISMINE_NO) || (mine == ISMINE_COLD) ||
                         (((mine & ISMINE_WATCH_ONLY) != ISMINE_NO) && (coinControl && coinControl->fAllowWatchOnly && solvable));
 
                 // found valid coin
@@ -3067,7 +3088,7 @@ std::set<std::set<CTxDestination> > CWallet::GetAddressGroupings()
 
         // group lone addrs by themselves
         for (unsigned int i = 0; i < pcoin->vout.size(); i++)
-            if (IsMine(pcoin->vout[i])) {
+            if (IsMine(pcoin->vout[i]) & ISMINE_ALL) {
                 CTxDestination address;
                 if (!ExtractDestination(pcoin->vout[i].scriptPubKey, address))
                     continue;

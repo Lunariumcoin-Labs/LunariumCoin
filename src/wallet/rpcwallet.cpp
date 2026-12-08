@@ -553,6 +553,146 @@ UniValue signmessagepq(const JSONRPCRequest& request)
     return EncodeBase64(blob.data(), blob.size());
 }
 
+UniValue delegatestakepq(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 2 || request.params.size() > 3)
+        throw std::runtime_error(
+            "delegatestakepq \"stakingaddress\" amount ( \"owneraddress\" )\n"
+            "\nPost-quantum cold staking (v5.5): send amount to a script that the staker's key may stake\n"
+            "(the rewards stay on the same script) while only the owner's key can spend it.\n"
+            "The staker can never move the coins; the owner can take them back at any time with a normal send.\n" +
+            HelpRequiringPassphrase() + "\n"
+
+            "\nArguments:\n"
+            "1. \"stakingaddress\"  (string, required) The staker's Lq... address (from getnewpqaddress on the staking node).\n"
+            "2. amount              (numeric, required) The amount in XLN to delegate.\n"
+            "3. \"owneraddress\"    (string, optional) An Lq... address of this wallet that keeps ownership.\n"
+            "                       If not given, a new post-quantum address is created.\n"
+
+            "\nResult:\n"
+            "{\n"
+            "   \"owner_address\": \"Lq...\",   (string) The address that owns the coins\n"
+            "   \"staker_address\": \"Lq...\",  (string) The address that stakes them\n"
+            "   \"txid\": \"xxx\"               (string) The transaction id\n"
+            "}\n"
+
+            "\nExamples:\n" +
+            HelpExampleCli("delegatestakepq", "\"Lq...\" 1000") +
+            HelpExampleRpc("delegatestakepq", "\"Lq...\", 1000"));
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    EnsureWalletIsUnlocked();
+
+    const CTxDestination stakerDest = DecodeDestination(request.params[0].get_str());
+    const CPQDestination* staker = boost::get<CPQDestination>(&stakerDest);
+    if (!staker)
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "The staking address must be a post-quantum (Lq...) address");
+
+    const CAmount nAmount = AmountFromValue(request.params[1]);
+    if (nAmount <= 0)
+        throw JSONRPCError(RPC_TYPE_ERROR, "Invalid amount for delegation");
+
+    CTxDestination ownerDest;
+    if (request.params.size() > 2) {
+        ownerDest = DecodeDestination(request.params[2].get_str());
+        const CPQDestination* owner = boost::get<CPQDestination>(&ownerDest);
+        if (!owner)
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "The owner address must be a post-quantum (Lq...) address");
+        if (!pwalletMain->HavePQKey(owner->hash))
+            throw JSONRPCError(RPC_WALLET_ERROR, "The owner address is not in this wallet");
+    } else {
+        PairResult r = pwalletMain->getNewPQAddress(ownerDest, "delegated", PQ_ALG_MLDSA44);
+        if (!r.result)
+            throw JSONRPCError(RPC_WALLET_ERROR, *r.status);
+    }
+    const CPQDestination& owner = boost::get<CPQDestination>(ownerDest);
+    if (owner.hash == staker->hash)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "The staker and the owner must be different addresses");
+
+    PQColdStakeKeys keys;
+    keys.algStaker = staker->alg;
+    keys.hashStaker = staker->hash;
+    keys.algOwner = owner.alg;
+    keys.hashOwner = owner.hash;
+    const CScript scriptPubKey = GetScriptForPQColdStake(keys);
+
+    if (nAmount > pwalletMain->GetAvailableBalance())
+        throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "Insufficient funds");
+    if (!g_connman)
+        throw JSONRPCError(RPC_CLIENT_P2P_DISABLED, "Error: Peer-to-peer functionality missing or disabled");
+
+    CWalletTx wtxNew;
+    CReserveKey reservekey(pwalletMain);
+    CAmount nFeeRequired;
+    std::string strError;
+    if (!pwalletMain->CreateTransaction(scriptPubKey, nAmount, wtxNew, reservekey, nFeeRequired, strError, nullptr, ALL_COINS, (CAmount)0))
+        throw JSONRPCError(RPC_WALLET_ERROR, strError);
+    const CWallet::CommitResult&& res = pwalletMain->CommitTransaction(wtxNew, reservekey, g_connman.get());
+    if (res.status != CWallet::CommitStatus::OK)
+        throw JSONRPCError(RPC_WALLET_ERROR, res.ToString());
+
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("owner_address", EncodeDestination(ownerDest));
+    result.pushKV("staker_address", EncodeDestination(stakerDest));
+    result.pushKV("txid", wtxNew.GetHash().GetHex());
+    return result;
+}
+
+UniValue listcoldutxospq(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() > 0)
+        throw std::runtime_error(
+            "listcoldutxospq\n"
+            "\nList the unspent post-quantum cold staking outputs this wallet takes part in,\n"
+            "as owner (coins we delegated) or as staker (coins delegated to us).\n"
+
+            "\nResult:\n"
+            "[\n"
+            "  {\n"
+            "    \"txid\": \"xxx\",            (string) The transaction id\n"
+            "    \"vout\": n,                  (numeric) The output index\n"
+            "    \"amount\": x.xxx,            (numeric) The amount in XLN\n"
+            "    \"confirmations\": n,         (numeric) The number of confirmations\n"
+            "    \"role\": \"owner|staker\",    (string) Our part in this output\n"
+            "    \"owner_address\": \"Lq...\",  (string) The address that can spend the coins\n"
+            "    \"staker_address\": \"Lq...\"  (string) The address that stakes them\n"
+            "  }\n"
+            "  ,...\n"
+            "]\n"
+
+            "\nExamples:\n" +
+            HelpExampleCli("listcoldutxospq", "") + HelpExampleRpc("listcoldutxospq", ""));
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    UniValue results(UniValue::VARR);
+    for (const auto& it : pwalletMain->mapWallet) {
+        const CWalletTx& wtx = it.second;
+        const int nDepth = wtx.GetDepthInMainChain();
+        if (nDepth < 0 || (!wtx.IsTrusted() && nDepth == 0))
+            continue;
+        for (unsigned int i = 0; i < wtx.vout.size(); i++) {
+            PQColdStakeKeys keys;
+            if (!MatchPayToPQColdStake(wtx.vout[i].scriptPubKey, keys))
+                continue;
+            const isminetype mine = pwalletMain->IsMine(wtx.vout[i]);
+            if (mine != ISMINE_SPENDABLE && mine != ISMINE_COLD)
+                continue;
+            if (pwalletMain->IsSpent(it.first, i))
+                continue;
+            UniValue entry(UniValue::VOBJ);
+            entry.pushKV("txid", it.first.GetHex());
+            entry.pushKV("vout", (int)i);
+            entry.pushKV("amount", ValueFromAmount(wtx.vout[i].nValue));
+            entry.pushKV("confirmations", nDepth);
+            entry.pushKV("role", mine == ISMINE_SPENDABLE ? "owner" : "staker");
+            entry.pushKV("owner_address", EncodeDestination(CPQDestination(keys.algOwner, keys.hashOwner)));
+            entry.pushKV("staker_address", EncodeDestination(CPQDestination(keys.algStaker, keys.hashStaker)));
+            results.push_back(entry);
+        }
+    }
+    return results;
+}
+
 UniValue getnewv2address(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() > 1)
@@ -3376,6 +3516,8 @@ const CRPCCommand vWalletRPCCommands[] =
         { "wallet",             "getnewaddress",            &getnewaddress,            true  },
         { "wallet",             "getnewpqaddress",          &getnewpqaddress,          true  },
         { "wallet",             "signmessagepq",            &signmessagepq,            true  },
+        { "wallet",             "delegatestakepq",          &delegatestakepq,          false },
+        { "wallet",             "listcoldutxospq",          &listcoldutxospq,          false },
         { "hidden",             "getnewv2address",          &getnewv2address,          true  },
         { "wallet",             "getrawchangeaddress",      &getrawchangeaddress,      true  },
         { "wallet",             "getreceivedbyaddress",     &getreceivedbyaddress,     false },

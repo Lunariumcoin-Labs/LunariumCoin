@@ -22,6 +22,9 @@ enum isminetype {
     ISMINE_SPENDABLE  = 1 << 1,
     ISMINE_SPENDABLE_ALL = ISMINE_SPENDABLE,
     ISMINE_ALL = ISMINE_WATCH_ONLY | ISMINE_SPENDABLE,
+    //! v5.5: coins delegated to one of our staker keys (OP_PQCOLDSTAKE). We may stake
+    //! them but not spend them, so they are never part of ISMINE_ALL or our balance.
+    ISMINE_COLD = 1 << 2,
     ISMINE_ENUM_ELEMENTS
 };
 /** used for bitflags of isminetype */

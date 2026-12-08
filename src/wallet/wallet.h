@@ -371,8 +371,11 @@ public:
     std::map<CTxDestination, std::vector<COutput> > AvailableCoinsByAddress(bool fConfirmed = true, CAmount maxCoinValue = 0);
 
     /// Get collateral output and keys which can be used for the Masternode
+    /// v5.5: a collateral on an Lq... address also returns its post-quantum key in pqKeyRet
+    /// (and fails when pqKeyRet is null).
     bool GetMasternodeVinAndKeys(CTxIn& txinRet, CPubKey& pubKeyRet,
-            CKey& keyRet, std::string strTxHash, std::string strOutputIndex, std::string& strError);
+            CKey& keyRet, std::string strTxHash, std::string strOutputIndex, std::string& strError,
+            CPQKey* pqKeyRet = nullptr);
     /// Extract txin information and keys from output
     bool GetVinAndKeysFromOutput(COutput out, CTxIn& txinRet, CPubKey& pubKeyRet, CKey& keyRet);
 

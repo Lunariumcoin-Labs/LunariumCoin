@@ -52,6 +52,7 @@ public:
     CDataStream GetUniqueness() const override;
     bool CreateTxIn(CWallet* pwallet, CTxIn& txIn, uint256 hashTxOut = UINT256_ZERO) override;
     bool CreateTxOuts(CWallet* pwallet, std::vector<CTxOut>& vout, CAmount nTotal, const bool onlyP2PK) override;
+    static void SplitStakeOutput(CWallet* pwallet, std::vector<CTxOut>& vout, CAmount nTotal, const CScript& scriptPubKey);
     bool ContextCheck(int nHeight, uint32_t nTime) override;
 };
 

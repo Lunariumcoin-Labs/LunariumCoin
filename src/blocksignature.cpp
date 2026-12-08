@@ -7,6 +7,8 @@
 #include "main.h"
 #include "crypto/pq/pqsig.h"
 #include "script/pq.h"
+#include "script/standard.h"
+#include "pqkey.h"
 
 const std::string PQ_BLOCK_CONTEXT = "XLN-PQ-v1/block";
 
@@ -79,6 +81,45 @@ static bool CheckPQBlockSignature(const CBlock& block, const std::vector<valtype
     return true;
 }
 
+bool SignBlockWithPQKey(CBlock& block, const CPQKey& key)
+{
+    const uint256 hash = block.GetHash();
+    std::vector<unsigned char> sigEcdsa, sigPQ;
+    if (!key.IsValid() || !key.GetEcdsaKey().Sign(hash, sigEcdsa) || sigEcdsa.size() > 0xff)
+        return error("%s: ECDSA signing failed", __func__);
+    if (!key.SignPQ(hash, PQ_BLOCK_CONTEXT, sigPQ))
+        return error("%s: post-quantum signing failed", __func__);
+    block.vchBlockSig.clear();
+    block.vchBlockSig.push_back(key.GetAlg());
+    block.vchBlockSig.push_back((unsigned char)sigEcdsa.size());
+    block.vchBlockSig.insert(block.vchBlockSig.end(), sigEcdsa.begin(), sigEcdsa.end());
+    block.vchBlockSig.insert(block.vchBlockSig.end(), sigPQ.begin(), sigPQ.end());
+    return true;
+}
+
+/** Sign a block whose coinstake pays back to a post-quantum output, with the key that signed its input. */
+static bool SignPQBlock(CBlock& block, const CKeyStore& keystore, const std::vector<valtype>& vSolutions)
+{
+    PQScriptSig in;
+    if (!ParsePQScriptSig(block.vtx[1].vin[0].scriptSig, in))
+        return error("%s: coinstake input is not signed with a post-quantum key", __func__);
+    for (size_t k = 0; k + 1 < vSolutions.size(); k += 2) {
+        if (vSolutions[k].size() != 1 || vSolutions[k + 1].size() != 32)
+            continue;
+        const unsigned char alg = vSolutions[k][0];
+        if (!IsKnownPQAlgorithm(alg) || in.pkPQ.size() != PQPubKeySize(alg))
+            continue;
+        const uint256 keyhash(vSolutions[k + 1]);
+        if (PQKeyHash(alg, in.pkEcdsa, in.pkPQ) != keyhash)
+            continue;
+        CPQKey key;
+        if (!keystore.GetPQKey(keyhash, key))
+            return error("%s: failed to get post-quantum key from keystore", __func__);
+        return SignBlockWithPQKey(block, key);
+    }
+    return error("%s: coinstake keys do not match the stake output", __func__);
+}
+
 bool SignBlockWithKey(CBlock& block, const CKey& key)
 {
     if (!key.Sign(block.GetHash(), block.vchBlockSig))
@@ -101,6 +142,11 @@ bool SignBlock(CBlock& block, const CKeyStore& keystore)
         if (!fFoundID)
             return error("%s: failed to find key for PoW", __func__);
     } else {
+        txnouttype whichType;
+        std::vector<valtype> vSolutions;
+        if (Solver(block.vtx[1].vout[1].scriptPubKey, whichType, vSolutions) &&
+                (whichType == TX_PQ || whichType == TX_PQ_COLDSTAKE))
+            return SignPQBlock(block, keystore, vSolutions);
         if (!block.vtx[1].vout[1].GetKeyIDFromUTXO(keyID))
             return error("%s: failed to find key for PoS", __func__);
     }

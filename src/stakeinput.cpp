@@ -74,6 +74,21 @@ bool CPivStake::CreateTxOuts(CWallet* pwallet, std::vector<CTxOut>& vout, CAmoun
     if (!Solver(scriptPubKeyKernel, whichType, vSolutions))
         return error("%s: failed to parse kernel", __func__);
 
+    if (whichType == TX_PQ || whichType == TX_PQ_COLDSTAKE) {
+        // v5.5 post-quantum kernel: the coinstake pays back to the same script.
+        // OP_PQCHECK needs our key; OP_PQCOLDSTAKE needs the staker or the owner key.
+        bool fHaveKey = false;
+        for (size_t k = 0; k + 1 < vSolutions.size() && !fHaveKey; k += 2) {
+            if (vSolutions[k + 1].size() == 32 && pwallet->HavePQKey(uint256(vSolutions[k + 1])))
+                fHaveKey = true;
+        }
+        if (!fHaveKey)
+            return error("%s: Unable to get post-quantum staking key", __func__);
+        vout.emplace_back(CTxOut(0, scriptPubKeyKernel));
+        SplitStakeOutput(pwallet, vout, nTotal, scriptPubKeyKernel);
+        return true;
+    }
+
     if (whichType != TX_PUBKEY && whichType != TX_PUBKEYHASH)
         return error("%s: type=%d (%s) not supported for scriptPubKeyKernel", __func__, whichType, GetTxnOutputType(whichType));
 
@@ -96,7 +111,12 @@ bool CPivStake::CreateTxOuts(CWallet* pwallet, std::vector<CTxOut>& vout, CAmoun
     }
 
     vout.emplace_back(CTxOut(0, scriptPubKey));
+    SplitStakeOutput(pwallet, vout, nTotal, scriptPubKey);
+    return true;
+}
 
+void CPivStake::SplitStakeOutput(CWallet* pwallet, std::vector<CTxOut>& vout, CAmount nTotal, const CScript& scriptPubKey)
+{
     // Calculate if we need to split the output
     if (pwallet->nStakeSplitThreshold > 0) {
         int nSplit = static_cast<int>(nTotal / pwallet->nStakeSplitThreshold);
@@ -111,8 +131,6 @@ bool CPivStake::CreateTxOuts(CWallet* pwallet, std::vector<CTxOut>& vout, CAmoun
             }
         }
     }
-
-    return true;
 }
 
 CDataStream CPivStake::GetUniqueness() const

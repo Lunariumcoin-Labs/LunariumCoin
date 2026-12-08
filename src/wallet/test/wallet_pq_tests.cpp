@@ -7,6 +7,7 @@
 #include "wallet/test/wallet_test_fixture.h"
 
 #include "base58.h"
+#include "blocksignature.h"
 #include "chainparams.h"
 #include "policy/policy.h"
 #include "pqkey.h"
@@ -187,7 +188,9 @@ BOOST_AUTO_TEST_CASE(pq_coldstake_owner_and_staker)
 
     BOOST_CHECK_EQUAL(IsMine(*pwalletMain, cold), ISMINE_NO);
     BOOST_REQUIRE(pwalletMain->AddPQKey(staker));
-    BOOST_CHECK_EQUAL(IsMine(*pwalletMain, cold), ISMINE_NO); // the staker's wallet does not own the coins
+    // The staker's wallet does not own the coins: it may only stake them.
+    BOOST_CHECK_EQUAL(IsMine(*pwalletMain, cold), ISMINE_COLD);
+    BOOST_CHECK_EQUAL(IsMine(*pwalletMain, cold) & ISMINE_ALL, ISMINE_NO);
     BOOST_REQUIRE(pwalletMain->AddPQKey(owner));
     BOOST_CHECK_EQUAL(IsMine(*pwalletMain, cold), ISMINE_SPENDABLE);
 
@@ -255,6 +258,76 @@ BOOST_AUTO_TEST_CASE(pq_keys_encrypted_wallet)
     BOOST_REQUIRE(pwalletMain->GetPQKey(boost::get<CPQDestination>(after).hash, k));
     BOOST_REQUIRE(pwalletMain->Lock());
     BOOST_CHECK(!pwalletMain->GetPQKey(boost::get<CPQDestination>(after).hash, k));
+}
+
+/** A proof-of-stake block whose coinstake spends and pays back to spk, signed by the wallet. */
+static CBlock MakeWalletStakeBlock(const CScript& spk)
+{
+    const CAmount value = 100 * COIN;
+    CMutableTransaction coinstake;
+    coinstake.vin.resize(1);
+    coinstake.vin[0].prevout = COutPoint(uint256S("0x97"), 0);
+    coinstake.vout.resize(2);
+    coinstake.vout[0].SetEmpty();
+    coinstake.vout[1].nValue = value;
+    coinstake.vout[1].scriptPubKey = spk;
+    BOOST_REQUIRE(SignSignature(*pwalletMain, spk, coinstake, 0, value, SIGHASH_ALL));
+
+    CMutableTransaction coinbase;
+    coinbase.vin.resize(1);
+    coinbase.vin[0].prevout.SetNull();
+    coinbase.vout.resize(1);
+    coinbase.vout[0].SetEmpty();
+
+    CBlock block;
+    block.nVersion = 7;
+    block.nTime = 2000000000; // after every checkpoint, so the signature is really checked
+    block.vtx.push_back(CTransaction(coinbase));
+    block.vtx.push_back(CTransaction(coinstake));
+    BOOST_REQUIRE(block.IsProofOfStake());
+    return block;
+}
+
+BOOST_AUTO_TEST_CASE(pq_stake_block_signed_by_wallet)
+{
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+
+    // Staking from the wallet's own Lq address (both algorithms).
+    for (const unsigned char alg : {PQ_ALG_MLDSA44, PQ_ALG_SLHDSA128S}) {
+        CTxDestination dest;
+        BOOST_REQUIRE(pwalletMain->getNewPQAddress(dest, "stake", alg).result);
+        CBlock block = MakeWalletStakeBlock(GetScriptForDestination(dest));
+        BOOST_REQUIRE(SignBlock(block, *pwalletMain));
+        BOOST_CHECK_EQUAL(block.vchBlockSig[0], alg);
+        BOOST_CHECK(CheckBlockSignature(block, true, true, true));
+        BOOST_CHECK(!CheckBlockSignature(block, true, false, false)); // not before the v5.5 height
+        block.nTime++;                                                 // a different block hash
+        BOOST_CHECK(!CheckBlockSignature(block, true, true, true));
+    }
+
+    // Cold staking: a wallet holding only the staker key stakes the delegated coins.
+    CPQKey owner, staker;
+    BOOST_REQUIRE(owner.Set(PQ_ALG_MLDSA44, Seed(0x61).data()));
+    BOOST_REQUIRE(staker.Set(PQ_ALG_MLDSA44, Seed(0x62).data()));
+    PQColdStakeKeys k;
+    k.algStaker = PQ_ALG_MLDSA44;
+    k.hashStaker = staker.GetKeyHash();
+    k.algOwner = PQ_ALG_MLDSA44;
+    k.hashOwner = owner.GetKeyHash();
+    const CScript cold = GetScriptForPQColdStake(k);
+    BOOST_REQUIRE(pwalletMain->AddPQKey(staker));
+    BOOST_CHECK_EQUAL(IsMine(*pwalletMain, cold), ISMINE_COLD);
+
+    CBlock block = MakeWalletStakeBlock(cold);
+    PQScriptSig in;
+    BOOST_REQUIRE(ParsePQScriptSig(block.vtx[1].vin[0].scriptSig, in));
+    BOOST_CHECK(in.pkPQ == staker.GetPubKey().pkPQ);
+    BOOST_REQUIRE(SignBlock(block, *pwalletMain));
+    BOOST_CHECK(CheckBlockSignature(block, true, true, true));
+
+    // The staker key cannot move the coins anywhere else.
+    CMutableTransaction steal = Spend(uint256S("0x96"), 5 * COIN);
+    BOOST_CHECK(!SignSignature(*pwalletMain, cold, steal, 0, 5 * COIN, SIGHASH_ALL));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

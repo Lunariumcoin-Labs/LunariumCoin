@@ -21,6 +21,8 @@ bool SignBlock(CBlock& block, const CKeyStore& keystore);
  */
 extern const std::string PQ_BLOCK_CONTEXT;
 bool SignBlockPQ(CBlock& block, unsigned char alg, const CKey& keyEcdsa, const std::vector<unsigned char>& skPQ);
+class CPQKey;
+bool SignBlockWithPQKey(CBlock& block, const CPQKey& key);
 
 /**
  * enableP2PKH: P2PKH coinstakes allowed (UPGRADE_P2PKH_BLOCK_SIGNATURES).

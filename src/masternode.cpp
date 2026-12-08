@@ -14,6 +14,7 @@
 #include "netbase.h" 
 #include "crypto/pq/pqsig.h"
 #include "script/pq.h"
+#include "pqkey.h"
 #include "spork.h"
 #include "sync.h"
 #include "util.h"
@@ -118,8 +119,8 @@ CScript CMasternode::GetPayeeScript() const
 std::string CMasternode::GetPayeeString() const
 {
     if (nCollateralAlg != 0) {
-        const CScript script = GetPayeeScript();
-        return "pq:" + HexStr(script.begin(), script.end());
+        const std::vector<unsigned char> pkEcdsa(pubKeyCollateralAddress.begin(), pubKeyCollateralAddress.end());
+        return EncodeDestination(CPQDestination(nCollateralAlg, PQKeyHash(nCollateralAlg, pkEcdsa, vchPubKeyCollateralPQ)));
     }
     return EncodeDestination(pubKeyCollateralAddress.GetID());
 }
@@ -548,9 +549,15 @@ bool CMasternodeBroadcast::Create(std::string strService, std::string strKeyMast
         return false;
     }
 
+    // v5.5: a post-quantum operator secret makes a hybrid announcement once the upgrade applies.
+    MNPQKeys pq;
+    const bool fPQOperator = MasternodeV55Active() && CMessageSigner::GetPQOperatorKeys(strKeyMasternode, pq.pkOperatorPQ, pq.skOperatorPQ);
+    CPQKey pqCollateral;
+
     if(privkey == "") { // in-wallet transaction
         std::string strError;
-        if (!pwalletMain->GetMasternodeVinAndKeys(txin, pubKeyCollateralAddressNew, keyCollateralAddressNew, strTxHash, strOutputIndex, strError)) {
+        if (!pwalletMain->GetMasternodeVinAndKeys(txin, pubKeyCollateralAddressNew, keyCollateralAddressNew, strTxHash, strOutputIndex, strError,
+                                                  fPQOperator ? &pqCollateral : nullptr)) {
             strErrorRet = strError; // GetMasternodeVinAndKeys logs this error. Only returned for GUI error notification.
             LogPrint(BCLog::MASTERNODE,"CMasternodeBroadcast::Create -- %s\n", strprintf("Could not allocate txin %s:%s for masternode %s", strTxHash, strOutputIndex, strService));
             return false;
@@ -575,9 +582,13 @@ bool CMasternodeBroadcast::Create(std::string strService, std::string strKeyMast
     if (!CheckDefaultPort(_service, strErrorRet, "CMasternodeBroadcast::Create"))
         return false;
 
-    // v5.5: a post-quantum operator secret makes a hybrid announcement once the upgrade applies.
-    MNPQKeys pq;
-    if (MasternodeV55Active() && CMessageSigner::GetPQOperatorKeys(strKeyMasternode, pq.pkOperatorPQ, pq.skOperatorPQ))
+    if (pqCollateral.IsValid()) {
+        // Collateral on an Lq... address: the announcement is signed with its hybrid key.
+        pq.algCollateral = pqCollateral.GetAlg();
+        pq.pkCollateralPQ = pqCollateral.GetPubKey().pkPQ;
+        pq.skCollateralPQ = pqCollateral.GetPQSecretKey();
+    }
+    if (fPQOperator)
         return Create(txin, _service, keyCollateralAddressNew, pubKeyCollateralAddressNew, keyMasternodeNew, pubKeyMasternodeNew, strErrorRet, mnbRet, &pq);
     return Create(txin, _service, keyCollateralAddressNew, pubKeyCollateralAddressNew, keyMasternodeNew, pubKeyMasternodeNew, strErrorRet, mnbRet);
 }

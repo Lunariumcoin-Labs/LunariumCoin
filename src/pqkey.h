@@ -91,6 +91,8 @@ public:
     const CPQPubKey& GetPubKey() const { return pub; }
     uint256 GetKeyHash() const { return pub.GetKeyHash(); }
     const CKey& GetEcdsaKey() const { return keyEcdsa; }
+    /** Post-quantum secret key (for signers that take the raw key, such as masternode announcements). */
+    const std::vector<unsigned char>& GetPQSecretKey() const { return skPQ; }
 
     /** Hybrid transaction signature over sighash; both signatures end with nHashType. */
     bool SignTx(const uint256& sighash, int nHashType, PQScriptSig& out) const;
