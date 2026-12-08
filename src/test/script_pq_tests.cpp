@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include "blocksignature.h"
 #include "crypto/pq/pqsig.h"
 #include "key.h"
 #include "pubkey.h"
@@ -203,6 +204,94 @@ BOOST_AUTO_TEST_CASE(pq_unknown_algorithm_unspendable)
     const PQScriptSig s = w.Sign(mtx, 0);
     const CScript spk3 = GetScriptForPQ(3, PQKeyHash(3, w.pkEcdsa, w.pkPQ));
     BOOST_CHECK_EQUAL(Verify(mtx, BuildPQScriptSig(s), spk3), SCRIPT_ERR_PQ_ALGORITHM);
+}
+
+static CBlock MakePQStakeBlock(const PQWallet& w)
+{
+    CBlock block;
+    block.nVersion = 7;
+    block.nTime = 2000000000; // after every checkpoint, so the signature is really checked
+    CMutableTransaction coinbase;
+    coinbase.vin.resize(1);
+    coinbase.vin[0].prevout.SetNull();
+    coinbase.vout.resize(1);
+    coinbase.vout[0].SetEmpty();
+    CMutableTransaction coinstake = SpendingTx();
+    coinstake.vout.resize(2);
+    coinstake.vout[0].SetEmpty();
+    coinstake.vout[1].nValue = AMOUNT;
+    coinstake.vout[1].scriptPubKey = w.ScriptPubKey();
+    coinstake.vin[0].scriptSig = BuildPQScriptSig(w.Sign(coinstake, 0));
+    block.vtx.push_back(CTransaction(coinbase));
+    block.vtx.push_back(CTransaction(coinstake));
+    return block;
+}
+
+BOOST_AUTO_TEST_CASE(pq_block_signature)
+{
+    for (unsigned char alg : {PQ_ALG_MLDSA44, PQ_ALG_SLHDSA128S}) {
+        PQWallet w(alg, 5);
+        CBlock block = MakePQStakeBlock(w);
+        BOOST_REQUIRE(block.IsProofOfStake());
+        BOOST_REQUIRE(SignBlockPQ(block, alg, w.ecdsa, w.skPQ));
+
+        BOOST_CHECK(CheckBlockSignature(block, true, true, false));
+        BOOST_CHECK(CheckBlockSignature(block, true, true, true));
+        // Not before the v5.5 height.
+        BOOST_CHECK(!CheckBlockSignature(block, true, false, false));
+
+        // Tampered post-quantum half, tampered ECDSA half, truncated.
+        CBlock bad = block;
+        bad.vchBlockSig.back() ^= 1;
+        BOOST_CHECK(!CheckBlockSignature(bad, true, true, false));
+        bad = block;
+        bad.vchBlockSig[5] ^= 1;
+        BOOST_CHECK(!CheckBlockSignature(bad, true, true, false));
+        bad = block;
+        bad.vchBlockSig.pop_back();
+        BOOST_CHECK(!CheckBlockSignature(bad, true, true, false));
+
+        // A block signed by another staker's keys.
+        PQWallet other(alg, 6);
+        bad = block;
+        BOOST_REQUIRE(SignBlockPQ(bad, alg, other.ecdsa, other.skPQ));
+        BOOST_CHECK(!CheckBlockSignature(bad, true, true, false));
+
+        // A transaction-context signature cannot stand in for the block signature.
+        bad = block;
+        const uint256 hash = bad.GetHash();
+        std::vector<unsigned char> sigE, sigPQ;
+        BOOST_REQUIRE(w.ecdsa.Sign(hash, sigE));
+        if (alg == PQ_ALG_MLDSA44)
+            BOOST_REQUIRE(pqsig::MLDSA44_Sign(w.skPQ, hash.begin(), hash.size(), PQ_TX_CONTEXT, sigPQ));
+        else
+            BOOST_REQUIRE(pqsig::SLHDSA128s_Sign(w.skPQ, hash.begin(), hash.size(), PQ_TX_CONTEXT, sigPQ));
+        bad.vchBlockSig = {alg, (unsigned char)sigE.size()};
+        bad.vchBlockSig.insert(bad.vchBlockSig.end(), sigE.begin(), sigE.end());
+        bad.vchBlockSig.insert(bad.vchBlockSig.end(), sigPQ.begin(), sigPQ.end());
+        BOOST_CHECK(!CheckBlockSignature(bad, true, true, false));
+    }
+
+    // After the strict height a legacy (P2PKH) stake block is refused even if well signed.
+    CKey key;
+    key.MakeNewKey(true);
+    CBlock legacy;
+    legacy.nTime = 2000000000;
+    CMutableTransaction coinbase;
+    coinbase.vin.resize(1);
+    coinbase.vin[0].prevout.SetNull();
+    coinbase.vout.resize(1);
+    coinbase.vout[0].SetEmpty();
+    CMutableTransaction coinstake = SpendingTx();
+    coinstake.vout.resize(2);
+    coinstake.vout[0].SetEmpty();
+    coinstake.vout[1].nValue = AMOUNT;
+    coinstake.vout[1].scriptPubKey = CScript() << ToByteVector(key.GetPubKey()) << OP_CHECKSIG;
+    legacy.vtx.push_back(CTransaction(coinbase));
+    legacy.vtx.push_back(CTransaction(coinstake));
+    BOOST_REQUIRE(SignBlockWithKey(legacy, key));
+    BOOST_CHECK(CheckBlockSignature(legacy, true, true, false));
+    BOOST_CHECK(!CheckBlockSignature(legacy, true, true, true));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

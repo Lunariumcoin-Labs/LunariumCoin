@@ -5,6 +5,73 @@
 
 #include "blocksignature.h"
 #include "main.h"
+#include "crypto/pq/pqsig.h"
+#include "script/pq.h"
+
+const std::string PQ_BLOCK_CONTEXT = "XLN-PQ-v1/block";
+
+bool SignBlockPQ(CBlock& block, unsigned char alg, const CKey& keyEcdsa, const std::vector<unsigned char>& skPQ)
+{
+    const uint256 hash = block.GetHash();
+    std::vector<unsigned char> sigEcdsa, sigPQ;
+    if (!keyEcdsa.Sign(hash, sigEcdsa) || sigEcdsa.size() > 0xff)
+        return error("%s: ECDSA signing failed", __func__);
+    bool fSigned = false;
+    if (alg == PQ_ALG_MLDSA44)
+        fSigned = pqsig::MLDSA44_Sign(skPQ, hash.begin(), hash.size(), PQ_BLOCK_CONTEXT, sigPQ);
+    else if (alg == PQ_ALG_SLHDSA128S)
+        fSigned = pqsig::SLHDSA128s_Sign(skPQ, hash.begin(), hash.size(), PQ_BLOCK_CONTEXT, sigPQ);
+    if (!fSigned)
+        return error("%s: post-quantum signing failed", __func__);
+    block.vchBlockSig.clear();
+    block.vchBlockSig.push_back(alg);
+    block.vchBlockSig.push_back((unsigned char)sigEcdsa.size());
+    block.vchBlockSig.insert(block.vchBlockSig.end(), sigEcdsa.begin(), sigEcdsa.end());
+    block.vchBlockSig.insert(block.vchBlockSig.end(), sigPQ.begin(), sigPQ.end());
+    return true;
+}
+
+/** Verify the hybrid signature of a block whose coinstake pays back to an OP_PQCHECK output. */
+static bool CheckPQBlockSignature(const CBlock& block, const std::vector<valtype>& vSolutions)
+{
+    // The output the coinstake pays back to: OP_PQCHECK <alg> <keyhash>.
+    if (vSolutions.size() != 2 || vSolutions[0].size() != 1 || vSolutions[1].size() != 32)
+        return error("%s: malformed post-quantum stake output", __func__);
+    const unsigned char alg = vSolutions[0][0];
+    if (!IsKnownPQAlgorithm(alg))
+        return error("%s: unknown post-quantum algorithm %d", __func__, alg);
+    uint256 keyhash;
+    std::copy(vSolutions[1].begin(), vSolutions[1].end(), keyhash.begin());
+
+    // The staker's keys come from the coinstake input, and must be the ones of that output.
+    PQScriptSig in;
+    if (!ParsePQScriptSig(block.vtx[1].vin[0].scriptSig, in))
+        return error("%s: coinstake input is not a post-quantum input", __func__);
+    if (in.pkEcdsa.size() != PQ_ECDSA_PUBKEY_SIZE || in.pkPQ.size() != PQPubKeySize(alg) ||
+        PQKeyHash(alg, in.pkEcdsa, in.pkPQ) != keyhash)
+        return error("%s: coinstake keys do not match the stake output", __func__);
+
+    // alg || len || ECDSA signature || post-quantum signature (exact sizes).
+    const std::vector<unsigned char>& sig = block.vchBlockSig;
+    if (sig.size() < 2 || sig[0] != alg)
+        return error("%s: bad post-quantum block signature header", __func__);
+    const size_t lenEcdsa = sig[1];
+    if (sig.size() != 2 + lenEcdsa + PQSigSize(alg))
+        return error("%s: bad post-quantum block signature size", __func__);
+    const std::vector<unsigned char> sigEcdsa(sig.begin() + 2, sig.begin() + 2 + lenEcdsa);
+    const std::vector<unsigned char> sigPQ(sig.begin() + 2 + lenEcdsa, sig.end());
+
+    const uint256 hash = block.GetHash();
+    const CPubKey pubkey(in.pkEcdsa);
+    if (!pubkey.IsValid() || !pubkey.Verify(hash, sigEcdsa))
+        return error("%s: ECDSA block signature invalid", __func__);
+    const bool fValidPQ = (alg == PQ_ALG_MLDSA44) ?
+            pqsig::MLDSA44_Verify(in.pkPQ, hash.begin(), hash.size(), PQ_BLOCK_CONTEXT, sigPQ) :
+            pqsig::SLHDSA128s_Verify(in.pkPQ, hash.begin(), hash.size(), PQ_BLOCK_CONTEXT, sigPQ);
+    if (!fValidPQ)
+        return error("%s: post-quantum block signature invalid", __func__);
+    return true;
+}
 
 bool SignBlockWithKey(CBlock& block, const CKey& key)
 {
@@ -39,7 +106,7 @@ bool SignBlock(CBlock& block, const CKeyStore& keystore)
     return SignBlockWithKey(block, key);
 }
 
-bool CheckBlockSignature(const CBlock& block, const bool enableP2PKH)
+bool CheckBlockSignature(const CBlock& block, const bool enableP2PKH, const bool enablePQ, const bool requirePQ)
 {
     // if we have already a checkpoint newer than this block 
     // then bypass the signature check
@@ -62,6 +129,14 @@ bool CheckBlockSignature(const CBlock& block, const bool enableP2PKH)
     const CTxOut& txout = block.vtx[1].vout[1];
     if (!Solver(txout.scriptPubKey, whichType, vSolutions))
         return false;
+
+    if (whichType == TX_PQ) {
+        if (!enablePQ)
+            return error("%s: post-quantum stake before the v5.5 upgrade", __func__);
+        return CheckPQBlockSignature(block, vSolutions);
+    }
+    if (requirePQ)
+        return error("%s: stake must use a post-quantum address after the v5.5 strict height", __func__);
 
     if (!enableP2PKH) {
         // Before v5 activation, P2PKH was always failing.

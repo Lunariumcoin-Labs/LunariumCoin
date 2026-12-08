@@ -12,6 +12,21 @@
 
 bool SignBlockWithKey(CBlock& block, const CKey& key);
 bool SignBlock(CBlock& block, const CKeyStore& keystore);
-bool CheckBlockSignature(const CBlock& block, const bool enableP2PKH);
+
+/**
+ * v5.5 post-quantum block signature, used when the coinstake pays back to an
+ * OP_PQCHECK output (spec section 5):
+ *   vchBlockSig = alg(1) || len(1) || ECDSA DER signature (len bytes) || post-quantum signature
+ * Both halves sign the block hash; the post-quantum one with context PQ_BLOCK_CONTEXT.
+ */
+extern const std::string PQ_BLOCK_CONTEXT;
+bool SignBlockPQ(CBlock& block, unsigned char alg, const CKey& keyEcdsa, const std::vector<unsigned char>& skPQ);
+
+/**
+ * enableP2PKH: P2PKH coinstakes allowed (UPGRADE_P2PKH_BLOCK_SIGNATURES).
+ * enablePQ:    post-quantum coinstakes allowed (UPGRADE_V55_PQ).
+ * requirePQ:   only post-quantum coinstakes allowed (UPGRADE_V55_PQ_STRICT).
+ */
+bool CheckBlockSignature(const CBlock& block, const bool enableP2PKH, const bool enablePQ = false, const bool requirePQ = false);
 
 #endif //PIVX_BLOCKSIGNATURE_H

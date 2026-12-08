@@ -198,7 +198,10 @@ bool CheckProofOfStake(const CBlock& block, std::string& strError, const CBlockI
     const CTransaction& tx = block.vtx[1];
     const CTxIn& txin = tx.vin[0];
     ScriptError serror;
-    if (!VerifyScript(txin.scriptSig, stakePrevout.scriptPubKey, STANDARD_SCRIPT_VERIFY_FLAGS,
+    unsigned int nStakeFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    if (Params().GetConsensus().NetworkUpgradeActive(nHeight, Consensus::UPGRADE_V55_PQ))
+        nStakeFlags |= SCRIPT_VERIFY_PQ;
+    if (!VerifyScript(txin.scriptSig, stakePrevout.scriptPubKey, nStakeFlags,
              TransactionSignatureChecker(&tx, 0, stakePrevout.nValue), &serror)) {
         strError = strprintf("signature fails: %s", serror ? ScriptErrorString(serror) : "");
         return false;

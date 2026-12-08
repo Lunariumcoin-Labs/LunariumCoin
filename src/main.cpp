@@ -3694,7 +3694,17 @@ bool ProcessNewBlock(CValidationState& state, CNode* pfrom, const CBlock* pblock
     // After 5.0, this can be removed and replaced by the enforcement block time.
     const int newHeight = chainActive.Height() + 1;
     const bool enableP2PKH = consensus.NetworkUpgradeActive(newHeight, Consensus::UPGRADE_P2PKH_BLOCK_SIGNATURES);
-    if (!CheckBlockSignature(*pblock, enableP2PKH))
+    // v5.5 rules use the block's own height when its parent is known.
+    int nBlockHeight = newHeight;
+    {
+        LOCK(cs_main);
+        BlockMap::iterator mi = mapBlockIndex.find(pblock->hashPrevBlock);
+        if (mi != mapBlockIndex.end() && mi->second)
+            nBlockHeight = mi->second->nHeight + 1;
+    }
+    const bool enablePQ = consensus.NetworkUpgradeActive(nBlockHeight, Consensus::UPGRADE_V55_PQ);
+    const bool requirePQ = consensus.NetworkUpgradeActive(nBlockHeight, Consensus::UPGRADE_V55_PQ_STRICT);
+    if (!CheckBlockSignature(*pblock, enableP2PKH, enablePQ, requirePQ))
         return error("%s : bad proof-of-stake block signature", __func__);
 
     if (pblock->GetHash() != consensus.hashGenesisBlock && pfrom != NULL) {
