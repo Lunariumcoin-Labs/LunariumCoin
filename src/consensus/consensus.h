@@ -14,6 +14,10 @@
 /** The maximum allowed size for a block, in bytes (only for buffer size limits) */
 static const unsigned int MAX_BLOCK_SIZE_CURRENT = 2000000;
 static const unsigned int MAX_BLOCK_SIZE_LEGACY = 1000000;
+/** v5.5 (from UPGRADE_V55_PQ): largest transaction, in bytes. Before it: MAX_STANDARD_TX_SIZE (150 KB). */
+static const unsigned int MAX_TX_SIZE_V55 = 1000000;
+/** v5.5: bound on the legacy signature-hash work of one transaction, see GetTxSighashCost(). */
+static const uint64_t MAX_TX_SIGHASH_COST_V55 = 100000000;
 
 /** The maximum allowed number of signature check operations in a block (network rule) */
 static const unsigned int MAX_BLOCK_SIGOPS_CURRENT = MAX_BLOCK_SIZE_CURRENT / 50;

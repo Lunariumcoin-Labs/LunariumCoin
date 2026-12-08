@@ -83,6 +83,7 @@ BITCOIN_TESTS =\
   test/sha256compress_tests.cpp \
   test/script_pq_tests.cpp \
   test/pqsig_tests.cpp \
+  test/tx_size_tests.cpp \
   test/upgrades_tests.cpp
 
 if ENABLE_WALLET

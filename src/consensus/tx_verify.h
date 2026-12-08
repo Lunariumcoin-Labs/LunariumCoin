@@ -20,6 +20,18 @@ class CValidationState;
 bool CheckTransaction(const CTransaction& tx, CValidationState& state);
 
 /**
+ * Legacy signature-hash work of a transaction: each input hashes the transaction
+ * without the other inputs' scriptSigs, so the cost is
+ *   inputs x (serialized size - total scriptSig bytes).
+ */
+uint64_t GetTxSighashCost(const CTransaction& tx);
+/**
+ * Contextual size rule. Before UPGRADE_V55_PQ: at most MAX_STANDARD_TX_SIZE bytes.
+ * From it: at most MAX_TX_SIZE_V55 bytes and MAX_TX_SIGHASH_COST_V55 of sighash work.
+ */
+bool CheckTransactionSize(const CTransaction& tx, int nHeight, CValidationState& state);
+
+/**
  * Count ECDSA signature operations the old-fashioned (pre-0.6) way
  * @return number of sigops this transaction's outputs will produce when spent
  * @see CTransaction::FetchInputs

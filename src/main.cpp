@@ -837,7 +837,7 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState &state, const C
 
     // Check transaction
     int chainHeight = chainActive.Height();
-    if (!CheckTransaction(tx, state))
+    if (!CheckTransaction(tx, state) || !CheckTransactionSize(tx, chainHeight + 1, state))
         return error("%s : transaction checks for %s failed with %s", __func__, tx.GetHash().ToString(), FormatStateMessage(state));
 
     // Coinbase is only valid in a block, not as a loose transaction
@@ -1111,7 +1111,7 @@ bool AcceptableInputs(CTxMemPool& pool, CValidationState& state, const CTransact
     const int chainHeight = chainActive.Height();
     const Consensus::Params& consensus = Params().GetConsensus();
 
-    if (!CheckTransaction(tx, state))
+    if (!CheckTransaction(tx, state) || !CheckTransactionSize(tx, chainHeight + 1, state))
         return error("%s : transaction checks for %s failed with %s", __func__, tx.GetHash().ToString(), FormatStateMessage(state));
 
     // Coinbase is only valid in a block, not as a loose transaction
@@ -3333,6 +3333,9 @@ bool ContextualCheckBlock(const CBlock& block, CValidationState& state, CBlockIn
         if (!IsFinalTx(tx, nHeight, block.GetBlockTime())) {
             return state.DoS(10, false, REJECT_INVALID, "bad-txns-nonfinal", false, "non-final transaction");
         }
+        // Transaction size depends on the height (v5.5 raised it, with a sighash-work bound).
+        if (!CheckTransactionSize(tx, nHeight, state))
+            return false;
     }
 
     // ----------- burn address scanning -----------

@@ -53,6 +53,31 @@ unsigned int GetP2SHSigOpCount(const CTransaction& tx, const CCoinsViewCache& in
     return nSigOps;
 }
 
+uint64_t GetTxSighashCost(const CTransaction& tx)
+{
+    uint64_t nScriptSigBytes = 0;
+    for (const CTxIn& txin : tx.vin)
+        nScriptSigBytes += txin.scriptSig.size();
+    const uint64_t nSize = ::GetSerializeSize(tx, SER_NETWORK, PROTOCOL_VERSION);
+    const uint64_t nStripped = nSize > nScriptSigBytes ? nSize - nScriptSigBytes : 0;
+    return (uint64_t)tx.vin.size() * nStripped;
+}
+
+bool CheckTransactionSize(const CTransaction& tx, int nHeight, CValidationState& state)
+{
+    const unsigned int nSize = ::GetSerializeSize(tx, SER_NETWORK, PROTOCOL_VERSION);
+    if (!Params().GetConsensus().NetworkUpgradeActive(nHeight, Consensus::UPGRADE_V55_PQ)) {
+        if (nSize > MAX_STANDARD_TX_SIZE)
+            return state.DoS(100, false, REJECT_INVALID, "bad-txns-oversize");
+        return true;
+    }
+    if (nSize > MAX_TX_SIZE_V55)
+        return state.DoS(100, false, REJECT_INVALID, "bad-txns-oversize");
+    if (GetTxSighashCost(tx) > MAX_TX_SIGHASH_COST_V55)
+        return state.DoS(100, false, REJECT_INVALID, "bad-txns-sighash-cost");
+    return true;
+}
+
 bool CheckTransaction(const CTransaction& tx, CValidationState& state)
 {
     const Consensus::Params& consensus = Params().GetConsensus();
@@ -67,8 +92,9 @@ bool CheckTransaction(const CTransaction& tx, CValidationState& state)
     if (tx.vout.empty())
         return state.DoS(10, false, REJECT_INVALID, "bad-txns-vout-empty");
 
-    // Size limits
-    unsigned int nMaxSize = MAX_STANDARD_TX_SIZE;
+    // Size limits. This context-free check uses the larger v5.5 limit; the
+    // height-dependent rule (150 KB before v5.5) is CheckTransactionSize().
+    unsigned int nMaxSize = MAX_TX_SIZE_V55;
 
     if (::GetSerializeSize(tx, SER_NETWORK, PROTOCOL_VERSION) > nMaxSize)
         return state.DoS(100, false, REJECT_INVALID, "bad-txns-oversize");
