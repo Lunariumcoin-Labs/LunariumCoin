@@ -314,7 +314,7 @@ void CMasternodePayments::FillBlockPayee(CMutableTransaction& txNew, const CBloc
         //no masternode detected
         CMasternode* winningNode = mnodeman.GetCurrentMasterNode(1);
         if (winningNode) {
-            payee = GetScriptForDestination(winningNode->pubKeyCollateralAddress.GetID());
+            payee = winningNode->GetPayeeScript();
         } else {
             LogPrint(BCLog::MASTERNODE,"CreateNewBlock: Failed to detect masternode to pay\n");
             hasPayment = false;
@@ -444,7 +444,7 @@ void CMasternodePayments::ProcessMessageMasternodePayments(CNode* pfrom, std::st
 
         // reject old signature version
         if (Params().GetConsensus().NetworkUpgradeActive(chainActive.Tip()->nHeight, Consensus::UPGRADE_TIME_PROTOCOL_V2) &&
-            winner.nMessVersion != MessageVersion::MESS_VER_HASH) {
+            winner.nMessVersion != MessageVersion::MESS_VER_HASH && winner.nMessVersion != MessageVersion::MESS_VER_HYBRID) {
             LogPrint(BCLog::MASTERNODE, "mnw - rejecting old message version %d\n", winner.nMessVersion);
             return;
         }
@@ -460,7 +460,8 @@ void CMasternodePayments::ProcessMessageMasternodePayments(CNode* pfrom, std::st
             return;
         }
 
-        if (!winner.CheckSignature()) {
+        const CMasternode* pmnVoter = mnodeman.Find(winner.vinMasternode);
+        if (!pmnVoter || !CheckOperatorSignature(winner, *pmnVoter)) {
             if (masternodeSync.IsSynced()) {
                 LogPrintf("CMasternodePayments::ProcessMessageMasternodePayments() : mnw - invalid signature\n");
                 LOCK(cs_main);
@@ -520,7 +521,7 @@ bool CMasternodePayments::GetBlockPayeeV2(int nBlockHeight, CScript& payee)
     if (pmn) {
         LogPrint(BCLog::MASTERNODE,"%s : Found by GetNextMasternodeInQueueForPayment \n", __func__);
 
-        payee = GetScriptForDestination(pmn->pubKeyCollateralAddress.GetID());
+        payee = pmn->GetPayeeScript();
 
         CTxDestination address1;
         ExtractDestination(payee, address1);
@@ -557,7 +558,7 @@ bool CMasternodePayments::IsScheduled(CMasternode& mn, int nNotBlockHeight)
     }
 
     CScript mnpayee;
-    mnpayee = GetScriptForDestination(mn.pubKeyCollateralAddress.GetID());
+    mnpayee = mn.GetPayeeScript();
 
     CScript payee;
     for (int64_t h = nHeight; h <= nHeight + 8; h++) {
@@ -706,7 +707,7 @@ bool CMasternodeBlockPayees::IsTransactionValidV2(const CTransaction& txNew, int
             auto mn = mnodeman.Find(paidPayee);
 
             if(mn) {
-                CScript payee = GetScriptForDestination(mn->pubKeyCollateralAddress.GetID());
+                CScript payee = mn->GetPayeeScript();
 
                 CTxDestination addr;
                 ExtractDestination(payee, addr);
@@ -729,7 +730,7 @@ bool CMasternodeBlockPayees::IsTransactionValidV2(const CTransaction& txNew, int
         auto result = false;
 
         if(LogAcceptCategory(BCLog::MASTERNODE)) {
-            CScript payee = GetScriptForDestination(nmn->pubKeyCollateralAddress.GetID());
+            CScript payee = nmn->GetPayeeScript();
 
             CTxDestination addr;
             ExtractDestination(payee, addr);
@@ -738,7 +739,7 @@ bool CMasternodeBlockPayees::IsTransactionValidV2(const CTransaction& txNew, int
 
             for (auto& txin : eligible.second) {
                 auto pmn2 = mnodeman.Find(txin);
-                CScript payee2 = GetScriptForDestination(pmn2->pubKeyCollateralAddress.GetID());
+                CScript payee2 = pmn2->GetPayeeScript();
 
                 CTxDestination addr2;
                 ExtractDestination(payee2, addr2);
@@ -925,7 +926,7 @@ void CMasternodePayments::ProcessBlock(int nBlockHeight)
 
             newWinner.nBlockHeight = nBlockHeight;
 
-            CScript payee = GetScriptForDestination(pmn->pubKeyCollateralAddress.GetID());
+            CScript payee = pmn->GetPayeeScript();
             newWinner.AddPayee(payee);
 
             CTxDestination address1;
@@ -946,7 +947,8 @@ void CMasternodePayments::ProcessBlock(int nBlockHeight)
         }
 
         LogPrint(BCLog::MASTERNODE, "CMasternodePayments::ProcessBlock() - Signing Winner\n");
-        if (newWinner.Sign(keyMasternode, pubKeyMasternode)) {
+        const bool fHybrid = OperatorShouldSignHybrid(activeMasternode.strMasterNodePrivKey, *(activeMasternode.vin));
+        if (SignWithOperatorKey(newWinner, activeMasternode.strMasterNodePrivKey, fHybrid)) {
             LogPrint(BCLog::MASTERNODE, "CMasternodePayments::ProcessBlock() - AddWinningMasternode\n");
 
             if (AddWinningMasternode(newWinner)) {

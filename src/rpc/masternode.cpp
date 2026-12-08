@@ -108,7 +108,7 @@ UniValue listmasternodes(const JSONRPCRequest& request)
         if (strFilter != "" && 
             strTxHash.find(strFilter) == std::string::npos &&
             mn.Status().find(strFilter) == std::string::npos &&
-            EncodeDestination(mn.pubKeyCollateralAddress.GetID()).find(strFilter) == std::string::npos) continue;
+            mn.GetPayeeString().find(strFilter) == std::string::npos) continue;
 
         std::string strStatus = mn.Status();
         std::string strHost;
@@ -123,7 +123,7 @@ UniValue listmasternodes(const JSONRPCRequest& request)
         obj.push_back(Pair("outidx", (uint64_t)oIdx));
         obj.push_back(Pair("pubkey", HexStr(mn.pubKeyMasternode)));
         obj.push_back(Pair("status", strStatus));
-        obj.push_back(Pair("addr", EncodeDestination(mn.pubKeyCollateralAddress.GetID())));
+        obj.push_back(Pair("addr", mn.GetPayeeString()));
         obj.push_back(Pair("ip", mn.addr.ToString()));
         obj.push_back(Pair("version", mn.protocolVersion));
         obj.push_back(Pair("lastseen", (int64_t)mn.lastPing.sigTime));
@@ -199,7 +199,7 @@ UniValue masternodecurrent (const JSONRPCRequest& request)
         UniValue obj(UniValue::VOBJ);
         obj.push_back(Pair("protocol", (int64_t)winner->protocolVersion));
         obj.push_back(Pair("txhash", winner->vin.prevout.hash.ToString()));
-        obj.push_back(Pair("pubkey", EncodeDestination(winner->pubKeyCollateralAddress.GetID())));
+        obj.push_back(Pair("pubkey", winner->GetPayeeString()));
         obj.push_back(Pair("lastseen", winner->lastPing.IsNull() ? winner->sigTime : (int64_t)winner->lastPing.sigTime));
         obj.push_back(Pair("activeseconds", winner->lastPing.IsNull() ? 0 : (int64_t)(winner->lastPing.sigTime - winner->sigTime)));
         return obj;
@@ -424,7 +424,7 @@ UniValue startmasternode (const JSONRPCRequest& request)
             mnObj.push_back(Pair("txhash", amn.vin->prevout.hash.ToString()));
             mnObj.push_back(Pair("outputidx", (uint64_t)amn.vin->prevout.n));
             mnObj.push_back(Pair("netaddr", amn.service.ToString()));
-            mnObj.push_back(Pair("addr", pmn ? EncodeDestination(pmn->pubKeyCollateralAddress.GetID()) : "N/A"));
+            mnObj.push_back(Pair("addr", pmn ? pmn->GetPayeeString() : "N/A"));
             mnObj.push_back(Pair("status", amn.GetStatus()));
             mnObj.push_back(Pair("message", amn.GetStatusMessage()));
             resultsObj.push_back(mnObj);
@@ -507,16 +507,25 @@ UniValue startmasternode (const JSONRPCRequest& request)
 
 UniValue createmasternodekey (const JSONRPCRequest& request)
 {
-    if (request.fHelp || (request.params.size() != 0))
+    if (request.fHelp || (request.params.size() > 1))
         throw std::runtime_error(
-            "createmasternodekey\n"
+            "createmasternodekey ( \"type\" )\n"
             "\nCreate a new masternode private key\n"
+            "\nArguments:\n"
+            "1. \"type\"   (string, optional) \"pq\" for a v5.5 post-quantum operator key (\"pq:<hex>\").\n"
+            "              It also works before the upgrade, signing with its ECDSA half.\n"
 
             "\nResult:\n"
             "\"key\"    (string) Masternode private key\n"
 
             "\nExamples:\n" +
             HelpExampleCli("createmasternodekey", "") + HelpExampleRpc("createmasternodekey", ""));
+
+    if (request.params.size() == 1) {
+        if (request.params[0].get_str() != "pq")
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "type must be \"pq\"");
+        return CMessageSigner::MakePQOperatorSecret();
+    }
 
     CKey secret;
     secret.MakeNewKey(false);
@@ -729,7 +738,7 @@ UniValue getmasternodestatus(const JSONRPCRequest& request)
         mnObj.push_back(Pair("txhash", amn.vin->prevout.hash.ToString()));
         mnObj.push_back(Pair("outputidx", (uint64_t)amn.vin->prevout.n));
         mnObj.push_back(Pair("netaddr", amn.service.ToString()));
-        mnObj.push_back(Pair("addr", pmn ? EncodeDestination(pmn->pubKeyCollateralAddress.GetID()) : "N/A"));
+        mnObj.push_back(Pair("addr", pmn ? pmn->GetPayeeString() : "N/A"));
         mnObj.push_back(Pair("status", amn.GetStatus()));
         mnObj.push_back(Pair("message", amn.GetStatusMessage()));
         if(legacy) return mnObj;
@@ -1094,7 +1103,7 @@ UniValue decodemasternodebroadcast(const JSONRPCRequest& request)
 
     resultObj.push_back(Pair("vin", mnb.vin.prevout.ToString()));
     resultObj.push_back(Pair("addr", mnb.addr.ToString()));
-    resultObj.push_back(Pair("pubkeycollateral", EncodeDestination(mnb.pubKeyCollateralAddress.GetID())));
+    resultObj.push_back(Pair("pubkeycollateral", mnb.GetPayeeString()));
     resultObj.push_back(Pair("pubkeymasternode", EncodeDestination(mnb.pubKeyMasternode.GetID())));
     resultObj.push_back(Pair("vchsig", mnb.GetSignatureBase64()));
     resultObj.push_back(Pair("sigtime", mnb.sigTime));

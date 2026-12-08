@@ -14,15 +14,24 @@ enum MessageVersion {
         MESS_VER_STRMESS    = 0,
         MESS_VER_HASH       = 1,
         MESS_VER_PQ         = 2,    //!< v5.5: SLH-DSA-SHA2-128s signature over GetSignatureHash() (sporks only)
+        MESS_VER_HYBRID     = 3,    //!< v5.5: ECDSA (vchSig) + post-quantum (vchSigPQ) over GetSignatureHash() (masternode messages)
 };
+
+/** FIPS context string of the post-quantum half of masternode messages. */
+extern const std::string PQ_MN_CONTEXT;
 
 /** Helper class for signing messages and checking their signatures
  */
 class CMessageSigner
 {
 public:
-    /// Set the private/public key values, returns true if successful
+    /// Set the private/public key values, returns true if successful.
+    /// Also accepts a v5.5 post-quantum operator secret ("pq:<64 hex>"), returning its ECDSA half.
     static bool GetKeysFromSecret(const std::string& strSecret, CKey& keyRet, CPubKey& pubkeyRet);
+    /// v5.5: the ML-DSA-44 half of a post-quantum operator secret; false for any other secret.
+    static bool GetPQOperatorKeys(const std::string& strSecret, std::vector<unsigned char>& pkRet, std::vector<unsigned char>& skRet);
+    /// v5.5: a new random post-quantum operator secret ("pq:<64 hex>").
+    static std::string MakePQOperatorSecret();
     /// Get the hash based on the input message
     static uint256 GetMessageHash(const std::string& strMessage);
     /// Sign the message, returns true if successful
@@ -52,6 +61,7 @@ class CSignedMessage
 {
 protected:
     std::vector<unsigned char> vchSig;
+    std::vector<unsigned char> vchSigPQ; //!< v5.5 MESS_VER_HYBRID: post-quantum half (empty otherwise)
     void swap(CSignedMessage& first, CSignedMessage& second); // Swap two messages
 
 public:
@@ -64,6 +74,7 @@ public:
     CSignedMessage(const CSignedMessage& other)
     {
         vchSig = other.GetVchSig();
+        vchSigPQ = other.vchSigPQ;
         nMessVersion = other.nMessVersion;
     }
     virtual ~CSignedMessage() {};
@@ -73,6 +84,11 @@ public:
     bool Sign(const std::string strSignKey);
     bool CheckSignature(const CPubKey& pubKey) const;
     bool CheckSignature() const;
+
+    /// v5.5 hybrid signature: ECDSA (compact, over GetSignatureHash()) and, when alg != 0,
+    /// a post-quantum signature of the same hash with context PQ_MN_CONTEXT.
+    bool SignHybrid(const CKey& key, unsigned char alg, const std::vector<unsigned char>& skPQ);
+    bool CheckSignatureHybrid(const CPubKey& pubKey, unsigned char alg, const std::vector<unsigned char>& pkPQ) const;
 
     // Pure virtual functions (used in Sign-Verify functions)
     // Must be implemented in child classes
@@ -87,6 +103,7 @@ public:
     // Setters and getters
     void SetVchSig(const std::vector<unsigned char>& vchSigIn) { vchSig = vchSigIn; }
     std::vector<unsigned char> GetVchSig() const { return vchSig; }
+    const std::vector<unsigned char>& GetVchSigPQ() const { return vchSigPQ; }
     std::string GetSignatureBase64() const;
 };
 

@@ -112,7 +112,7 @@ public:
                 auto mn = new CMasternode();
                 READWRITE(*mn);
 
-                auto mnScript = Find(GetScriptForDestination(mn->pubKeyCollateralAddress.GetID()));
+                auto mnScript = Find(mn->GetPayeeScript());
                 if(mnScript) {
                     auto it = std::find(vMasternodes.begin(), vMasternodes.end(), mnScript);
                     if(it != vMasternodes.end()) vMasternodes.erase(it);
@@ -123,7 +123,7 @@ public:
                 vMasternodes.push_back(mn);
                 {
                     LOCK(cs_script);
-                    mapScriptMasternodes[GetScriptForDestination(mn->pubKeyCollateralAddress.GetID())] = mn;
+                    mapScriptMasternodes[mn->GetPayeeScript()] = mn;
                 }
                 {
                     LOCK(cs_txin);

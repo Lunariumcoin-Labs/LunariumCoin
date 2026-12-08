@@ -12,6 +12,8 @@
 #include "masternode-sync.h"
 #include "masternodeman.h"
 #include "netbase.h" 
+#include "crypto/pq/pqsig.h"
+#include "script/pq.h"
 #include "spork.h"
 #include "sync.h"
 #include "util.h"
@@ -62,6 +64,66 @@ bool GetBlockHash(uint256& hash, int nBlockHeight)
     return false;
 }
 
+bool MasternodeV55Active()
+{
+    return Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ);
+}
+
+bool MasternodeV55StrictActive()
+{
+    return Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ_STRICT);
+}
+
+bool CheckOperatorSignature(const CSignedMessage& msg, const CMasternode& mn)
+{
+    if (!mn.vchPubKeyMasternodePQ.empty())
+        return msg.CheckSignatureHybrid(mn.pubKeyMasternode, PQ_ALG_MLDSA44, mn.vchPubKeyMasternodePQ);
+    if (MasternodeV55StrictActive())
+        return false;
+    return msg.CheckSignature(mn.pubKeyMasternode);
+}
+
+bool SignWithOperatorKey(CSignedMessage& msg, const std::string& strSecret, bool fHybrid)
+{
+    CKey key;
+    CPubKey pubkey;
+    if (!CMessageSigner::GetKeysFromSecret(strSecret, key, pubkey))
+        return false;
+    if (!fHybrid)
+        return msg.Sign(key, pubkey);
+    std::vector<unsigned char> pk, sk;
+    if (!CMessageSigner::GetPQOperatorKeys(strSecret, pk, sk))
+        return false;
+    return msg.SignHybrid(key, PQ_ALG_MLDSA44, sk);
+}
+
+bool OperatorShouldSignHybrid(const std::string& strSecret, const CTxIn& vin)
+{
+    std::vector<unsigned char> pk, sk;
+    if (!MasternodeV55Active() || !CMessageSigner::GetPQOperatorKeys(strSecret, pk, sk))
+        return false;
+    CMasternode* pmn = mnodeman.Find(vin);
+    return pmn && pmn->vchPubKeyMasternodePQ == pk;
+}
+
+CScript CMasternode::GetPayeeScript() const
+{
+    if (nCollateralAlg != 0) {
+        const std::vector<unsigned char> pkEcdsa(pubKeyCollateralAddress.begin(), pubKeyCollateralAddress.end());
+        return GetScriptForPQ(nCollateralAlg, PQKeyHash(nCollateralAlg, pkEcdsa, vchPubKeyCollateralPQ));
+    }
+    return GetScriptForDestination(pubKeyCollateralAddress.GetID());
+}
+
+std::string CMasternode::GetPayeeString() const
+{
+    if (nCollateralAlg != 0) {
+        const CScript script = GetPayeeScript();
+        return "pq:" + HexStr(script.begin(), script.end());
+    }
+    return EncodeDestination(pubKeyCollateralAddress.GetID());
+}
+
 CMasternode::CMasternode() :
         CSignedMessage()
 {
@@ -100,6 +162,9 @@ CMasternode::CMasternode(const CMasternode& other) :
     nLastDsq = other.nLastDsq;
     nScanningErrorCount = other.nScanningErrorCount;
     nLastScanningErrorBlockHeight = other.nLastScanningErrorBlockHeight;
+    nCollateralAlg = other.nCollateralAlg;
+    vchPubKeyCollateralPQ = other.vchPubKeyCollateralPQ;
+    vchPubKeyMasternodePQ = other.vchPubKeyMasternodePQ;
     lastTimeChecked = 0;
     lastTimeCollateralChecked = 0;
 }
@@ -113,6 +178,12 @@ uint256 CMasternode::GetSignatureHash() const
     ss << pubKeyCollateralAddress;
     ss << pubKeyMasternode;
     ss << protocolVersion;
+    if (nMessVersion == MessageVersion::MESS_VER_HYBRID) {
+        ss << vin.prevout;
+        ss << nCollateralAlg;
+        ss << vchPubKeyCollateralPQ;
+        ss << vchPubKeyMasternodePQ;
+    }
     return ss.GetHash();
 }
 
@@ -136,6 +207,11 @@ bool CMasternode::UpdateFromNewBroadcast(CMasternodeBroadcast& mnb)
         pubKeyCollateralAddress = mnb.pubKeyCollateralAddress;
         sigTime = mnb.sigTime;
         vchSig = mnb.vchSig;
+        vchSigPQ = mnb.vchSigPQ;
+        nMessVersion = mnb.nMessVersion;
+        nCollateralAlg = mnb.nCollateralAlg;
+        vchPubKeyCollateralPQ = mnb.vchPubKeyCollateralPQ;
+        vchPubKeyMasternodePQ = mnb.vchPubKeyMasternodePQ;
         protocolVersion = mnb.protocolVersion;
         addr = mnb.addr;
         lastTimeChecked = 0;
@@ -340,7 +416,7 @@ int64_t CMasternode::GetLastPaid(CBlockIndex* pblockindex)
 {
     if (pblockindex == nullptr) return false;
 
-    const CScript& mnpayee = GetScriptForDestination(pubKeyCollateralAddress.GetID());
+    const CScript mnpayee = GetPayeeScript();
 
     return
         !sporkManager.IsSporkActive(SPORK_112_MASTERNODE_LAST_PAID_V2) ?
@@ -358,8 +434,7 @@ bool CMasternode::IsValidNetAddr()
 
 bool CMasternode::IsInputAssociatedWithPubkey() const
 {
-    CScript payee;
-    payee = GetScriptForDestination(pubKeyCollateralAddress.GetID());
+    const CScript payee = GetPayeeScript();
 
     CTransaction txVin;
     uint256 hash;
@@ -500,10 +575,14 @@ bool CMasternodeBroadcast::Create(std::string strService, std::string strKeyMast
     if (!CheckDefaultPort(_service, strErrorRet, "CMasternodeBroadcast::Create"))
         return false;
 
+    // v5.5: a post-quantum operator secret makes a hybrid announcement once the upgrade applies.
+    MNPQKeys pq;
+    if (MasternodeV55Active() && CMessageSigner::GetPQOperatorKeys(strKeyMasternode, pq.pkOperatorPQ, pq.skOperatorPQ))
+        return Create(txin, _service, keyCollateralAddressNew, pubKeyCollateralAddressNew, keyMasternodeNew, pubKeyMasternodeNew, strErrorRet, mnbRet, &pq);
     return Create(txin, _service, keyCollateralAddressNew, pubKeyCollateralAddressNew, keyMasternodeNew, pubKeyMasternodeNew, strErrorRet, mnbRet);
 }
 
-bool CMasternodeBroadcast::Create(CTxIn txin, CService service, CKey keyCollateralAddressNew, CPubKey pubKeyCollateralAddressNew, CKey keyMasternodeNew, CPubKey pubKeyMasternodeNew, std::string& strErrorRet, CMasternodeBroadcast& mnbRet)
+bool CMasternodeBroadcast::Create(CTxIn txin, CService service, CKey keyCollateralAddressNew, CPubKey pubKeyCollateralAddressNew, CKey keyMasternodeNew, CPubKey pubKeyMasternodeNew, std::string& strErrorRet, CMasternodeBroadcast& mnbRet, const MNPQKeys* pq)
 {
     // wait for reindex and/or import to finish
     if (fImporting || fReindex) return false;
@@ -513,7 +592,9 @@ bool CMasternodeBroadcast::Create(CTxIn txin, CService service, CKey keyCollater
         pubKeyMasternodeNew.GetID().ToString());
 
     CMasternodePing mnp(txin);
-    if (!mnp.Sign(keyMasternodeNew, pubKeyMasternodeNew)) {
+    const bool fSigned = pq ? mnp.SignHybrid(keyMasternodeNew, PQ_ALG_MLDSA44, pq->skOperatorPQ) :
+                              mnp.Sign(keyMasternodeNew, pubKeyMasternodeNew);
+    if (!fSigned) {
         strErrorRet = strprintf("Failed to sign ping, masternode=%s", txin.prevout.hash.ToString());
         LogPrint(BCLog::MASTERNODE,"CMasternodeBroadcast::Create -- %s\n", strErrorRet);
         mnbRet = CMasternodeBroadcast();
@@ -530,7 +611,17 @@ bool CMasternodeBroadcast::Create(CTxIn txin, CService service, CKey keyCollater
     }
 
     mnbRet.lastPing = mnp;
-    if (!mnbRet.Sign(keyCollateralAddressNew, pubKeyCollateralAddressNew)) {
+    bool fSignedMnb;
+    if (pq) {
+        mnbRet.nCollateralAlg = pq->algCollateral;
+        mnbRet.vchPubKeyCollateralPQ = pq->pkCollateralPQ;
+        mnbRet.vchPubKeyMasternodePQ = pq->pkOperatorPQ;
+        mnbRet.sigTime = GetAdjustedTime();
+        fSignedMnb = mnbRet.SignHybrid(keyCollateralAddressNew, pq->algCollateral, pq->skCollateralPQ);
+    } else {
+        fSignedMnb = mnbRet.Sign(keyCollateralAddressNew, pubKeyCollateralAddressNew);
+    }
+    if (!fSignedMnb) {
         strErrorRet = strprintf("Failed to sign broadcast, masternode=%s", txin.prevout.hash.ToString());
         LogPrint(BCLog::MASTERNODE,"CMasternodeBroadcast::Create -- %s\n", strErrorRet);
         mnbRet = CMasternodeBroadcast();
@@ -603,6 +694,8 @@ std::string CMasternodeBroadcast::GetOldStrMessage() const
 
 bool CMasternodeBroadcast::CheckSignature() const
 {
+    if (nMessVersion == MessageVersion::MESS_VER_HYBRID)
+        return CheckSignatureHybrid(pubKeyCollateralAddress, nCollateralAlg, vchPubKeyCollateralPQ);
     std::string strError = "";
     std::string strMessage = (nMessVersion == MessageVersion::MESS_VER_HASH ?
                                   GetSignatureHash().GetHex() :
@@ -668,6 +761,29 @@ bool CMasternodeBroadcast::CheckAndUpdate(int& nDos)
         return false;
     }
 
+    // v5.5 (spec section 6): hybrid announcements, post-quantum operator and collateral keys.
+    if (nMessVersion == MessageVersion::MESS_VER_HYBRID) {
+        if (!MasternodeV55Active())
+            return error("%s : hybrid announcement before the v5.5 upgrade", __func__);
+        if (vchPubKeyMasternodePQ.size() != pqsig::MLDSA44_PUBKEY_SIZE ||
+                (nCollateralAlg == 0 && !vchPubKeyCollateralPQ.empty()) ||
+                (nCollateralAlg != 0 && (!IsKnownPQAlgorithm(nCollateralAlg) ||
+                                         vchPubKeyCollateralPQ.size() != PQPubKeySize(nCollateralAlg) ||
+                                         pubKeyCollateralAddress.size() != PQ_ECDSA_PUBKEY_SIZE))) {
+            nDos = 100;
+            return error("%s : malformed post-quantum masternode keys", __func__);
+        }
+        // The ping inside must be signed with this announcement's operator keys.
+        if (!lastPing.CheckSignatureHybrid(pubKeyMasternode, PQ_ALG_MLDSA44, vchPubKeyMasternodePQ)) {
+            nDos = 100;
+            return error("%s : ping not signed with the post-quantum operator key", __func__);
+        }
+    } else if (MasternodeV55StrictActive()) {
+        return error("%s : legacy masternode announcement after the v5.5 strict height", __func__);
+    }
+    if (MasternodeV55StrictActive() && nCollateralAlg == 0)
+        return error("%s : legacy collateral after the v5.5 strict height", __func__);
+
     std::string strError = "";
     if (!CheckSignature())
     {
@@ -702,7 +818,7 @@ bool CMasternodeBroadcast::CheckAndUpdate(int& nDos)
 
     // mn.pubkey = pubkey, IsVinAssociatedWithPubkey is validated once below,
     //   after that they just need to match
-    if (pmn->pubKeyCollateralAddress == pubKeyCollateralAddress && !pmn->IsBroadcastedWithin(MASTERNODE_MIN_MNB_SECONDS)) {
+    if (pmn->GetPayeeScript() == GetPayeeScript() && !pmn->IsBroadcastedWithin(MASTERNODE_MIN_MNB_SECONDS)) {
         //take the newest entry
         LogPrint(BCLog::MASTERNODE, "mnb - Got updated entry for %s\n", vin.prevout.ToStringShort());
         if (pmn->UpdateFromNewBroadcast((*this))) {
@@ -862,7 +978,8 @@ uint256 CMasternodePing::GetHash() const
     int64_t salt = sporkManager.GetSporkValue(SPORK_103_PING_MESSAGE_SALT);
     CHashWriter ss(SER_GETHASH, PROTOCOL_VERSION);
     ss << vin;
-    if (nMessVersion == MessageVersion::MESS_VER_HASH) ss << blockHash;
+    if (nMessVersion == MessageVersion::MESS_VER_HASH || nMessVersion == MessageVersion::MESS_VER_HYBRID) ss << blockHash;
+    if (nMessVersion == MessageVersion::MESS_VER_HYBRID) ss << nMessVersion;
     ss << sigTime;
     if (salt > 0) ss << salt;
     return ss.GetHash();
@@ -896,7 +1013,7 @@ bool CMasternodePing::CheckAndUpdate(int& nDos, bool fRequireEnabled, bool fChec
     // see if we have this Masternode
     CMasternode* pmn = mnodeman.Find(vin);
     const bool isMasternodeFound = (pmn != nullptr);
-    const bool isSignatureValid = (isMasternodeFound && CheckSignature(pmn->pubKeyMasternode));
+    const bool isSignatureValid = (isMasternodeFound && CheckOperatorSignature(*this, *pmn));
 
     if(fCheckSigTimeOnly) {
         if (isMasternodeFound && !isSignatureValid) {

@@ -57,7 +57,7 @@ struct CompareScoreMN {
 CMasternodeDB::CMasternodeDB()
 {
     pathMN = GetDataDir() / "mncache.dat";
-    strMagicMessage = "MasternodeCache";
+    strMagicMessage = "MasternodeCache-v55";
 }
 
 bool CMasternodeDB::Write(const CMasternodeMan& mnodemanToSave)
@@ -217,7 +217,7 @@ bool CMasternodeMan::Add(CMasternode& mn)
     CMasternode* pmnByAddr = Find(mn.addr);
     bool masternodeRankV2 = Params().GetConsensus().NetworkUpgradeActive(chainActive.Height(), Consensus::UPGRADE_MASTERNODE_RANK_V2);
 
-    auto mnScript = Find(GetScriptForDestination(mn.pubKeyCollateralAddress.GetID()));
+    auto mnScript = Find(mn.GetPayeeScript());
     if(mnScript) {
         auto it = std::find(vMasternodes.begin(), vMasternodes.end(), mnScript);
         if(it != vMasternodes.end()) vMasternodes.erase(it);
@@ -233,7 +233,7 @@ bool CMasternodeMan::Add(CMasternode& mn)
         vMasternodes.push_back(m);
         {
             LOCK(cs_script);
-            mapScriptMasternodes[GetScriptForDestination(m->pubKeyCollateralAddress.GetID())] = m;
+            mapScriptMasternodes[m->GetPayeeScript()] = m;
         }
         {
             LOCK(cs_txin);
@@ -313,7 +313,7 @@ void CMasternodeMan::CheckAndRemove(bool forceExpiredRemoval)
 
             {
                 LOCK(cs_script);
-                mapScriptMasternodes.erase(GetScriptForDestination((*it)->pubKeyCollateralAddress.GetID()));
+                mapScriptMasternodes.erase((*it)->GetPayeeScript());
             }
             {
                 LOCK(cs_txin);
@@ -938,7 +938,7 @@ void CMasternodeMan::Remove(CTxIn vin)
             LogPrint(BCLog::MASTERNODE, "CMasternodeMan: Removing Masternode %s - %i now\n", (**it).vin.prevout.ToStringShort(), size() - 1);
             {
                 LOCK(cs_script);
-                mapScriptMasternodes.erase(GetScriptForDestination((*it)->pubKeyCollateralAddress.GetID()));
+                mapScriptMasternodes.erase((*it)->GetPayeeScript());
             }
             {
                 LOCK(cs_txin);

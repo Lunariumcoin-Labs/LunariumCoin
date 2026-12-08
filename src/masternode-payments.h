@@ -216,6 +216,8 @@ public:
         } catch (...) {
             nMessVersion = MessageVersion::MESS_VER_STRMESS;
         }
+        if (nMessVersion == MessageVersion::MESS_VER_HYBRID)
+            READWRITE(vchSigPQ);
     }
 
     std::string ToString()

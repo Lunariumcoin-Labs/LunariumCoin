@@ -36,6 +36,25 @@ bool GetBlockHash(uint256& hash, int nBlockHeight);
 // The Masternode Ping Class : Contains a different serialize method for sending pings from masternodes throughout the network
 //
 
+/** v5.5: post-quantum keys of a masternode announcement. */
+struct MNPQKeys {
+    unsigned char algCollateral = 0;
+    std::vector<unsigned char> pkCollateralPQ, skCollateralPQ;
+    std::vector<unsigned char> pkOperatorPQ, skOperatorPQ;
+};
+
+/** v5.5: the upgrade applies to the next block / the strict phase applies (masternodes must be post-quantum). */
+bool MasternodeV55Active();
+bool MasternodeV55StrictActive();
+
+class CMasternode;
+/** v5.5: check a message signed with a masternode's operator key (ping, payment vote). */
+bool CheckOperatorSignature(const CSignedMessage& msg, const CMasternode& mn);
+/** v5.5: sign with the operator secret; hybrid when fHybrid (needs a "pq:" secret). */
+bool SignWithOperatorKey(CSignedMessage& msg, const std::string& strSecret, bool fHybrid);
+/** v5.5: sign hybrid when the upgrade applies, the secret is post-quantum and the network knows our PQ key. */
+bool OperatorShouldSignHybrid(const std::string& strSecret, const CTxIn& vin);
+
 class CMasternodePing : public CSignedMessage
 {
 public:
@@ -61,6 +80,8 @@ public:
         } catch (...) {
             nMessVersion = MessageVersion::MESS_VER_STRMESS;
         }
+        if (nMessVersion == MessageVersion::MESS_VER_HYBRID)
+            READWRITE(vchSigPQ);
     }
 
     uint256 GetHash() const;
@@ -146,6 +167,16 @@ public:
     CMasternodePing lastPing;
     int64_t lastPaid = INT64_MAX;
 
+    // v5.5 post-quantum masternode (spec section 6). Set only by a MESS_VER_HYBRID announcement.
+    unsigned char nCollateralAlg = 0;                   //!< 0: P2PKH collateral; else the OP_PQCHECK algorithm
+    std::vector<unsigned char> vchPubKeyCollateralPQ;   //!< post-quantum half of the collateral key
+    std::vector<unsigned char> vchPubKeyMasternodePQ;   //!< ML-DSA-44 operator key (empty: legacy operator)
+
+    /** Script the collateral is locked to, and the masternode is paid to. */
+    CScript GetPayeeScript() const;
+    /** Human-readable payee (base58 for legacy, "pq:<script hex>" for post-quantum). */
+    std::string GetPayeeString() const;
+
     CMasternode();
     CMasternode(const CMasternode& other);
 
@@ -178,6 +209,9 @@ public:
         swap(first.nLastDsq, second.nLastDsq);
         swap(first.nScanningErrorCount, second.nScanningErrorCount);
         swap(first.nLastScanningErrorBlockHeight, second.nLastScanningErrorBlockHeight);
+        swap(first.nCollateralAlg, second.nCollateralAlg);
+        swap(first.vchPubKeyCollateralPQ, second.vchPubKeyCollateralPQ);
+        swap(first.vchPubKeyMasternodePQ, second.vchPubKeyMasternodePQ);
     }
 
     CMasternode& operator=(CMasternode from)
@@ -217,6 +251,11 @@ public:
         READWRITE(nLastDsq);
         READWRITE(nScanningErrorCount);
         READWRITE(nLastScanningErrorBlockHeight);
+        READWRITE(nMessVersion);
+        READWRITE(vchSigPQ);
+        READWRITE(nCollateralAlg);
+        READWRITE(vchPubKeyCollateralPQ);
+        READWRITE(vchPubKeyMasternodePQ);
 
         if (ser_action.ForRead()) {
             lastPaid = INT64_MAX;
@@ -353,12 +392,20 @@ public:
         READWRITE(protocolVersion);
         READWRITE(lastPing);
         READWRITE(nMessVersion);    // abuse nLastDsq (which will be removed) for old serialization
+        if (nMessVersion == MessageVersion::MESS_VER_HYBRID) {
+            READWRITE(nCollateralAlg);
+            READWRITE(vchPubKeyCollateralPQ);
+            READWRITE(vchPubKeyMasternodePQ);
+            READWRITE(vchSigPQ);
+        }
         if (ser_action.ForRead())
             nLastDsq = 0;
     }
 
-    /// Create Masternode broadcast, needs to be relayed manually after that
-    static bool Create(CTxIn vin, CService service, CKey keyCollateralAddressNew, CPubKey pubKeyCollateralAddressNew, CKey keyMasternodeNew, CPubKey pubKeyMasternodeNew, std::string& strErrorRet, CMasternodeBroadcast& mnbRet);
+    /// Create Masternode broadcast, needs to be relayed manually after that.
+    /// With pq (v5.5), the announcement is MESS_VER_HYBRID: post-quantum operator key, and
+    /// a post-quantum collateral when pq->algCollateral != 0.
+    static bool Create(CTxIn vin, CService service, CKey keyCollateralAddressNew, CPubKey pubKeyCollateralAddressNew, CKey keyMasternodeNew, CPubKey pubKeyMasternodeNew, std::string& strErrorRet, CMasternodeBroadcast& mnbRet, const struct MNPQKeys* pq = nullptr);
     static bool Create(std::string strService, std::string strKey, std::string strTxHash, std::string strOutputIndex, std::string& strErrorRet, CMasternodeBroadcast& mnbRet, bool fOffline = false, std::string privkey = "");
     static bool CheckDefaultPort(CService service, std::string& strErrorRet, const std::string& strContext);
 };

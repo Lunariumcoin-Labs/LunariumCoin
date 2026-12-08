@@ -131,7 +131,7 @@ bool CActiveMasternode::SendMasternodePing(std::string& errorMessage)
     }
 
     CMasternodePing mnp(*vin);
-    if (!mnp.Sign(keyMasternode, pubKeyMasternode)) {
+    if (!SignWithOperatorKey(mnp, strMasterNodePrivKey, OperatorShouldSignHybrid(strMasterNodePrivKey, *vin))) {
         errorMessage = "Couldn't sign Masternode Ping";
         return false;
     }

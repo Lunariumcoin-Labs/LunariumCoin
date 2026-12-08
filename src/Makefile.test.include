@@ -84,6 +84,7 @@ BITCOIN_TESTS =\
   test/script_pq_tests.cpp \
   test/pqsig_tests.cpp \
   test/tx_size_tests.cpp \
+  test/masternode_pq_tests.cpp \
   test/upgrades_tests.cpp
 
 if ENABLE_WALLET
