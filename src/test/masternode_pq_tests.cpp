@@ -140,7 +140,9 @@ BOOST_AUTO_TEST_CASE(pq_hybrid_announcement)
         // The masternode is paid to, and its collateral is, the OP_PQCHECK output of the hybrid key.
         const std::vector<unsigned char> pkE(mnb.pubKeyCollateralAddress.begin(), mnb.pubKeyCollateralAddress.end());
         BOOST_CHECK(mnb.GetPayeeScript() == GetScriptForPQ(alg, PQKeyHash(alg, pkE, collPk)));
-        BOOST_CHECK(mnb.GetPayeeString().compare(0, 3, "pq:") == 0);
+        // Shown as the collateral's Lq... address.
+        BOOST_CHECK_EQUAL(mnb.GetPayeeString(), EncodeDestination(CPQDestination(alg, PQKeyHash(alg, pkE, collPk))));
+        BOOST_CHECK(DecodeDestination(mnb.GetPayeeString()) == CTxDestination(CPQDestination(alg, PQKeyHash(alg, pkE, collPk))));
 
         // Every post-quantum field is covered by the collateral signature.
         CMasternodeBroadcast bad = mnb;
