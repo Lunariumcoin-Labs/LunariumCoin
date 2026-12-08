@@ -38,6 +38,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
         {"getnetworkhashps", 1},
         {"delegatestake", 1},
         {"delegatestakepq", 1},
+        {"undelegatestakepq", 0},
         {"delegatestake", 3},
         {"delegatestake", 4},
         {"delegatestake", 5},

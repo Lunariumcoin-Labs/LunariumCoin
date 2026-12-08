@@ -640,6 +640,113 @@ UniValue delegatestakepq(const JSONRPCRequest& request)
     return result;
 }
 
+UniValue undelegatestakepq(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() > 1)
+        throw std::runtime_error(
+            "undelegatestakepq ( [\"txid:vout\",...] )\n"
+            "\nEnd post-quantum cold staking delegations (v5.5): spend coins this wallet delegated back to\n"
+            "their owner address, so they are no longer staked by the staker. Only the owner can do it.\n" +
+            HelpRequiringPassphrase() + "\n"
+
+            "\nArguments:\n"
+            "1. outputs   (array, optional) The delegated outputs to take back, as \"txid:vout\".\n"
+            "             If not given, every delegation this wallet owns is ended.\n"
+
+            "\nResult:\n"
+            "[\n"
+            "  {\n"
+            "    \"owner_address\": \"Lq...\", (string) Where the coins went back to\n"
+            "    \"amount\": x.xxx,           (numeric) XLN returned, after the fee\n"
+            "    \"outputs\": n,              (numeric) Delegated outputs spent\n"
+            "    \"txid\": \"xxx\"              (string) The transaction id\n"
+            "  }\n"
+            "  ,...\n"
+            "]\n"
+
+            "\nExamples:\n" +
+            HelpExampleCli("undelegatestakepq", "") +
+            HelpExampleCli("undelegatestakepq", "\"[\\\"txid:0\\\"]\""));
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    EnsureWalletIsUnlocked();
+    if (!g_connman)
+        throw JSONRPCError(RPC_CLIENT_P2P_DISABLED, "Error: Peer-to-peer functionality missing or disabled");
+
+    std::set<COutPoint> setWanted;
+    if (request.params.size() > 0 && !request.params[0].isNull()) {
+        const UniValue& arr = request.params[0].get_array();
+        for (unsigned int k = 0; k < arr.size(); k++) {
+            const std::string s = arr[k].get_str();
+            const size_t pos = s.find(':');
+            int n = -1;
+            if (pos == std::string::npos || !ParseInt32(s.substr(pos + 1), &n) || n < 0 || !IsHex(s.substr(0, pos)) || pos != 64)
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Each output must be \"txid:vout\"");
+            setWanted.insert(COutPoint(uint256S(s.substr(0, pos)), (uint32_t)n));
+        }
+    }
+
+    // Our delegated outputs, grouped by owner address (each group is one transaction back to it).
+    std::map<CTxDestination, std::vector<std::pair<COutPoint, CAmount>>> mapByOwner;
+    for (const auto& it : pwalletMain->mapWallet) {
+        const CWalletTx& wtx = it.second;
+        if (wtx.GetDepthInMainChain() < 1) continue;
+        for (unsigned int i = 0; i < wtx.vout.size(); i++) {
+            PQColdStakeKeys keys;
+            if (!MatchPayToPQColdStake(wtx.vout[i].scriptPubKey, keys)) continue;
+            if (pwalletMain->IsMine(wtx.vout[i]) != ISMINE_SPENDABLE) continue; // owner side only
+            if (pwalletMain->IsSpent(it.first, i)) continue;
+            const COutPoint out(it.first, i);
+            if (!setWanted.empty() && !setWanted.count(out)) continue;
+            mapByOwner[CPQDestination(keys.algOwner, keys.hashOwner)].emplace_back(out, wtx.vout[i].nValue);
+        }
+    }
+    if (mapByOwner.empty())
+        throw JSONRPCError(RPC_INVALID_PARAMETER, setWanted.empty() ? "This wallet has no delegated coins" : "None of these outputs is a delegation owned by this wallet");
+
+    UniValue results(UniValue::VARR);
+    for (const auto& group : mapByOwner) {
+        const CTxDestination& owner = group.first;
+        // At most 90 post-quantum inputs per transaction (each ~3.9 KB; relay limit 400 KB).
+        for (size_t start = 0; start < group.second.size(); start += 90) {
+            const size_t end = std::min(group.second.size(), start + 90);
+            CCoinControl coinControl;
+            coinControl.fAllowOtherInputs = false;
+            coinControl.destChange = owner;
+            CAmount nTotal = 0;
+            for (size_t k = start; k < end; k++) {
+                coinControl.Select(group.second[k].first);
+                nTotal += group.second[k].second;
+            }
+            const CScript scriptPubKey = GetScriptForDestination(owner);
+            CWalletTx wtx;
+            CReserveKey reservekey(pwalletMain);
+            CAmount nFeeRequired = 0, nFee = COIN / 100, nAmount = 0;
+            std::string strError;
+            bool fOk = false;
+            for (int attempt = 0; attempt < 6 && !fOk; ++attempt) {
+                nAmount = nTotal - nFee;
+                if (nAmount <= 0)
+                    throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "The delegated amount does not cover the fee");
+                fOk = pwalletMain->CreateTransaction(scriptPubKey, nAmount, wtx, reservekey, nFeeRequired, strError, &coinControl, ALL_COINS, (CAmount)0);
+                if (!fOk) nFee = std::max(nFee * 2, nFeeRequired + COIN / 1000);
+            }
+            if (!fOk)
+                throw JSONRPCError(RPC_WALLET_ERROR, strError);
+            const CWallet::CommitResult&& res = pwalletMain->CommitTransaction(wtx, reservekey, g_connman.get());
+            if (res.status != CWallet::CommitStatus::OK)
+                throw JSONRPCError(RPC_WALLET_ERROR, res.ToString());
+            UniValue entry(UniValue::VOBJ);
+            entry.pushKV("owner_address", EncodeDestination(owner));
+            entry.pushKV("amount", ValueFromAmount(nTotal - nFeeRequired));
+            entry.pushKV("outputs", (int)(end - start));
+            entry.pushKV("txid", wtx.GetHash().GetHex());
+            results.push_back(entry);
+        }
+    }
+    return results;
+}
+
 UniValue listcoldutxospq(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() > 0)
@@ -3622,6 +3729,7 @@ const CRPCCommand vWalletRPCCommands[] =
         { "wallet",             "signmessagepq",            &signmessagepq,            true  },
         { "wallet",             "delegatestakepq",          &delegatestakepq,          false },
         { "wallet",             "listcoldutxospq",          &listcoldutxospq,          false },
+        { "wallet",             "undelegatestakepq",        &undelegatestakepq,        false },
         { "hidden",             "getnewv2address",          &getnewv2address,          true  },
         { "wallet",             "getrawchangeaddress",      &getrawchangeaddress,      true  },
         { "wallet",             "getreceivedbyaddress",     &getreceivedbyaddress,     false },

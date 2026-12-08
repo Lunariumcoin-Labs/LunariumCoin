@@ -2008,6 +2008,15 @@ bool CWallet::AvailableCoins(std::vector<COutput>* pCoins,      // --> populates
                 // Coins delegated to our staker key: only the staker may use them.
                 if (mine == ISMINE_COLD && nCoinType != STAKEABLE_COINS) continue;
 
+                // Coins we delegated (owner side of a v5.5 cold stake) stay delegated: a normal send never
+                // picks them. They are spent only when chosen explicitly (undelegatestakepq, coin control).
+                if (nCoinType != STAKEABLE_COINS) {
+                    PQColdStakeKeys pqDelegated;
+                    if (MatchPayToPQColdStake(pcoin->vout[i].scriptPubKey, pqDelegated) &&
+                            !(coinControl && coinControl->IsSelected(COutPoint((*it).first, i))))
+                        continue;
+                }
+
                 if (fLegacyFrozen) {
                     unsigned char pqAlg;
                     uint256 pqHash;
