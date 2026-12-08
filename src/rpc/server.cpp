@@ -380,6 +380,7 @@ static const CRPCCommand vRPCCommands[] =
         {"lunariumcoin", "getmasternodescores", &getmasternodescores, true },
         {"lunariumcoin", "mnsync", &mnsync, true },
         {"lunariumcoin", "spork", &spork, true },
+        {"lunariumcoin", "createsporkkeypq", &createsporkkeypq, true },
         {"lunariumcoin", "mnping", &mnping, true },
 
 #ifdef ENABLE_WALLET

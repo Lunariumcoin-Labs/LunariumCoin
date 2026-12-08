@@ -15,6 +15,7 @@
 #include "primitives/transaction.h"
 #include "script/pq.h"
 #include "script/standard.h"
+#include "spork.h"
 #include "test/test_pivx.h"
 
 #include <boost/test/unit_test.hpp>
@@ -106,6 +107,26 @@ BOOST_AUTO_TEST_CASE(window_is_two_months)
             BOOST_CHECK_MESSAGE(b - a == V55_MIGRATION_WINDOW_BLOCKS, "strict height must be H_PQ + 2 months on network " << (int)net);
     }
     SelectParams(CBaseChainParams::REGTEST);
+}
+
+BOOST_AUTO_TEST_CASE(pq_spork_key_set_when_scheduled)
+{
+    // A network that schedules v5.5 must carry a 32-byte SLH-DSA spork public key.
+    for (const CBaseChainParams::Network net : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET, CBaseChainParams::REGTEST}) {
+        SelectParams(net);
+        BOOST_CHECK_MESSAGE(SporkPQKeyConfigured(Params().GetConsensus()), "v5.5 scheduled without a PQ spork key on network " << (int)net);
+    }
+    // The check itself: a scheduled upgrade with an empty key is refused.
+    SelectParams(CBaseChainParams::REGTEST);
+    Consensus::Params c = Params().GetConsensus();
+    c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight = 1000;
+    BOOST_CHECK(SporkPQKeyConfigured(c));
+    c.strSporkPubKeyPQ = "";
+    BOOST_CHECK(!SporkPQKeyConfigured(c));
+    c.strSporkPubKeyPQ = "00";
+    BOOST_CHECK(!SporkPQKeyConfigured(c));
+    c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight = Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
+    BOOST_CHECK(SporkPQKeyConfigured(c));
 }
 
 BOOST_AUTO_TEST_CASE(before_upgrade_nothing_changes)

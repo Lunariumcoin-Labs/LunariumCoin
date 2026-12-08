@@ -348,7 +348,7 @@ public:
         consensus.nCoinbaseMaturity = 5;
         consensus.nFutureTimeDriftPoW = 7200;
         consensus.nFutureTimeDriftPoS = 180;
-        consensus.nMaxMoneyOut = 43199500 * COIN;
+        consensus.nMaxMoneyOut = 9999999999 * COIN;   // as mainnet: block 1 mints 51M (GetBlockValue)
         consensus.nPoolMaxTransactions = 2;
         consensus.nStakeMinAge = 0;
         consensus.nStakeMinDepth = 2;

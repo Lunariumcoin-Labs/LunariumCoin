@@ -92,6 +92,13 @@ public:
 /** True when the next block is at or above UPGRADE_V55_PQ: only post-quantum sporks count. */
 bool SporkPQActive();
 
+/** SLH-DSA context string of v5.5 spork signatures. */
+extern const std::string SPORK_PQ_CONTEXT;
+
+/** False when the v5.5 upgrade has a height but no valid post-quantum spork public key:
+ *  such a build would leave the network without any spork signer after the upgrade. */
+bool SporkPQKeyConfigured(const Consensus::Params& consensus);
+
 class CSporkManager
 {
 private:

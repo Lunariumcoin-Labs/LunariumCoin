@@ -330,7 +330,15 @@ const CPubKey CSporkMessage::GetPublicKey(std::string& strErrorRet) const
     return CPubKey(ParseHex(Params().GetConsensus().strSporkPubKey));
 }
 
-static const std::string SPORK_PQ_CONTEXT = "XLN/spork/v1";
+const std::string SPORK_PQ_CONTEXT = "XLN/spork/v1";
+
+bool SporkPQKeyConfigured(const Consensus::Params& consensus)
+{
+    if (consensus.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT)
+        return true;
+    const std::vector<unsigned char> pk = ParseHex(consensus.strSporkPubKeyPQ);
+    return pk.size() == pqsig::SLHDSA128S_PUBKEY_SIZE;
+}
 
 bool SporkPQActive()
 {

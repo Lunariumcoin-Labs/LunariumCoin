@@ -1125,6 +1125,10 @@ bool AppInit2()
             threadGroup.create_thread(&ThreadScriptCheck);
     }
 
+    // v5.5: never run a build that schedules the post-quantum upgrade without its spork key.
+    if (!SporkPQKeyConfigured(Params().GetConsensus()))
+        return UIError(_("This build schedules the v5.5 post-quantum upgrade but has no post-quantum spork public key (strSporkPubKeyPQ). It must not be run or released."));
+
     if (mapArgs.count("-sporkkey")) // spork priv key
     {
         if (!sporkManager.SetPrivKey(GetArg("-sporkkey", "")))

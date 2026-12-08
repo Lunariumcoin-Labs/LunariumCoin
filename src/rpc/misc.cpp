@@ -8,6 +8,7 @@
 
 #include "base58.h"
 #include "clientversion.h"
+#include "crypto/pq/pqsig.h"
 #include "httpserver.h"
 #include "init.h"
 #include "main.h"
@@ -17,7 +18,9 @@
 #include "pqkey.h"
 #include "rpc/server.h"
 #include "script/pq.h"
+#include "random.h"
 #include "spork.h"
+#include "support/cleanse.h"
 #include "timedata.h"
 #include "util.h"
 #ifdef ENABLE_WALLET
@@ -336,6 +339,51 @@ UniValue spork(const JSONRPCRequest& request)
 
         "\nExamples:\n" +
         HelpExampleCli("spork", "show") + HelpExampleRpc("spork", "show"));
+}
+
+UniValue createsporkkeypq(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 0)
+        throw std::runtime_error(
+            "createsporkkeypq\n"
+            "\nCreate a new v5.5 post-quantum (SLH-DSA-SHA2-128s) spork key pair.\n"
+            "Run it on an offline machine. Keep \"secret\" private and offline: whoever holds it controls the sporks.\n"
+            "Only \"pubkey\" goes into chainparams (strSporkPubKeyPQ). The node keeps nothing.\n"
+
+            "\nResult:\n"
+            "{\n"
+            "  \"secret\": \"pq:<hex>\",  (string) private key, for -sporkkey=pq:<hex>\n"
+            "  \"pubkey\": \"<hex>\"      (string) public key for strSporkPubKeyPQ\n"
+            "}\n"
+
+            "\nExamples:\n" +
+            HelpExampleCli("createsporkkeypq", "") + HelpExampleRpc("createsporkkeypq", ""));
+
+    unsigned char seed[pqsig::SLHDSA128S_SEED_SIZE];
+    GetStrongRandBytes(seed, sizeof(seed));
+    std::vector<unsigned char> pk, sk;
+    const bool fOk = pqsig::SLHDSA128s_KeyFromSeed(seed, pk, sk);
+    memory_cleanse(seed, sizeof(seed));
+    if (!fOk) {
+        memory_cleanse(sk.data(), sk.size());
+        throw JSONRPCError(RPC_INTERNAL_ERROR, "SLH-DSA key generation failed");
+    }
+
+    // Self-check: sign and verify one message before handing the key out.
+    const uint256 hash = GetRandHash();
+    std::vector<unsigned char> vchSig;
+    const bool fSelfTest = pqsig::SLHDSA128s_Sign(sk, hash.begin(), hash.size(), SPORK_PQ_CONTEXT, vchSig) &&
+                           pqsig::SLHDSA128s_Verify(pk, hash.begin(), hash.size(), SPORK_PQ_CONTEXT, vchSig);
+    if (!fSelfTest) {
+        memory_cleanse(sk.data(), sk.size());
+        throw JSONRPCError(RPC_INTERNAL_ERROR, "SLH-DSA key self-test failed");
+    }
+
+    UniValue ret(UniValue::VOBJ);
+    ret.push_back(Pair("secret", "pq:" + HexStr(sk)));
+    ret.push_back(Pair("pubkey", HexStr(pk)));
+    memory_cleanse(sk.data(), sk.size());
+    return ret;
 }
 
 class DescribePaymentAddressVisitor : public boost::static_visitor<UniValue>
