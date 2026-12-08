@@ -15,6 +15,7 @@
 #include "masternode-payments.h"
 #include "masternodeconfig.h"
 #include "policy/policy.h"
+#include "script/pq.h"
 #include "script/sign.h"
 #include "spork.h"
 #include "util.h"
@@ -424,8 +425,14 @@ bool CWallet::Unlock(const CKeyingMaterial& vMasterKeyIn)
                 break;
         }
 
-        if (keyPass && !keyFail && !CheckPQDecryption(vMasterKeyIn))
-            keyFail = true;
+        // v5.5: the post-quantum seeds must decrypt too; a wallet holding only
+        // post-quantum keys is checked through them.
+        if (!keyFail && !mapCryptedPQSeeds.empty()) {
+            if (CheckPQDecryption(vMasterKeyIn))
+                keyPass = true;
+            else
+                keyFail = true;
+        }
 
         if (keyPass && keyFail) {
             LogPrintf("The wallet is probably corrupted: Some keys decrypt but not all.\n");
@@ -1949,6 +1956,8 @@ bool CWallet::AvailableCoins(std::vector<COutput>* pCoins,      // --> populates
 
     {
         LOCK2(cs_main, cs_wallet);
+        // v5.5: after the migration window, coins on legacy addresses can no longer be spent.
+        const bool fLegacyFrozen = Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ_STRICT);
         for (std::map<uint256, CWalletTx>::const_iterator it = mapWallet.begin(); it != mapWallet.end(); ++it) {
             const uint256& wtxid = it->first;
             const CWalletTx* pcoin = &(*it).second;
@@ -1977,6 +1986,15 @@ bool CWallet::AvailableCoins(std::vector<COutput>* pCoins,      // --> populates
 
                 // Check If not mine
                 if (mine == ISMINE_NO) continue;
+
+                if (fLegacyFrozen) {
+                    unsigned char pqAlg;
+                    uint256 pqHash;
+                    PQColdStakeKeys pqCold;
+                    if (!MatchPayToPQ(pcoin->vout[i].scriptPubKey, pqAlg, pqHash) &&
+                            !MatchPayToPQColdStake(pcoin->vout[i].scriptPubKey, pqCold))
+                        continue;
+                }
 
                 // Check if watch only utxo are allowed
                 if (mine == ISMINE_WATCH_ONLY && coinControl && !coinControl->fAllowWatchOnly) continue;
@@ -2305,6 +2323,8 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend,
     wtxNew.BindWallet(this);
     CMutableTransaction txNew;
     CScript scriptChange;
+    CScript scriptChangePQ;
+    const bool fChangePQ = Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ);
 
     {
         LOCK2(cs_main, cs_wallet);
@@ -2416,9 +2436,19 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend,
                         //  rediscover unknown transactions that were written with keys of ours to recover
                         //  post-backup change.
 
-                        // Reserve a new key pair from key pool. If it fails, provide a dummy
+                        // v5.5: from the upgrade the change goes to a new post-quantum ("Lq...") key,
+                        // since legacy addresses can no longer receive. Made once per call.
                         CPubKey vchPubKey;
-                        if (!reservekey.GetReservedKey(vchPubKey, true)) {
+                        if (fChangePQ) {
+                            if (scriptChangePQ.empty()) {
+                                CPQKey pqChange;
+                                if (!IsLocked() && pqChange.MakeNew(PQ_ALG_MLDSA44) && AddPQKey(pqChange))
+                                    scriptChangePQ = pqChange.GetPubKey().GetScript();
+                            }
+                            scriptChange = scriptChangePQ;
+                            if (scriptChange.empty())
+                                strFailReason = _("Please unlock the wallet: the change needs a new post-quantum address.");
+                        } else if (!reservekey.GetReservedKey(vchPubKey, true)) {
                             strFailReason = _("Can't generate a change-address key. Please call keypoolrefill first.");
                             scriptChange = CScript();
                         } else {

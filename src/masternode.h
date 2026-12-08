@@ -289,6 +289,10 @@ public:
 
     bool IsEnabled()
     {
+        // v5.5: from the upgrade, a masternode whose collateral sits on a legacy address
+        // is no longer paid or counted; its owner moves the collateral to an "Lq..." address.
+        if (nCollateralAlg == 0 && MasternodeV55Active())
+            return false;
         return WITH_LOCK(cs, return activeState == MASTERNODE_ENABLED);
     }
 

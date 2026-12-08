@@ -934,6 +934,9 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState &state, const C
         // Bring the best block into scope
         view.GetBestBlock();
 
+        if (!CheckLegacyAddressRules(tx, view, chainHeight + 1, state))
+            return false;
+
         nValueIn = view.GetValueIn(tx);
 
         // we have all inputs cached now, so switch back to dummy, so we don't need to keep lock on mempool
@@ -1166,6 +1169,9 @@ bool AcceptableInputs(CTxMemPool& pool, CValidationState& state, const CTransact
 
             // Bring the best block into scope
             view.GetBestBlock();
+
+            if (!CheckLegacyAddressRules(tx, view, chainHeight + 1, state))
+                return false;
 
             nValueIn = view.GetValueIn(tx);
 
@@ -2024,6 +2030,70 @@ static int64_t nTimeIndex = 0;
 static int64_t nTimeCallbacks = 0;
 static int64_t nTimeTotal = 0;
 
+static bool IsPQScript(const CScript& script)
+{
+    unsigned char alg;
+    uint256 keyhash;
+    PQColdStakeKeys keys;
+    return MatchPayToPQ(script, alg, keyhash) || MatchPayToPQColdStake(script, keys);
+}
+
+bool CheckLegacyAddressRules(const CTransaction& tx, const CCoinsViewCache& view, int nHeight, CValidationState& state)
+{
+    // v5.5 (owner decision 2026-12-08): legacy addresses are retired.
+    //  - From UPGRADE_V55_PQ, no output may pay a legacy script: coins can only go to
+    //    post-quantum ("Lq...") scripts. Legacy coins can still be spent, which is how
+    //    they migrate during the window.
+    //    Exception for the window: a coinstake whose kernel is a legacy key may restake
+    //    to that same key, otherwise no block could be staked until the first
+    //    post-quantum coins mature.
+    //  - From UPGRADE_V55_PQ_STRICT (end of the 2-month migration window), legacy
+    //    coins can no longer be spent.
+    const Consensus::Params& consensus = Params().GetConsensus();
+    if (!consensus.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_V55_PQ))
+        return true;
+    const bool fStrict = consensus.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_V55_PQ_STRICT);
+
+    CTxDestination kernelDest;
+    bool fLegacyKernel = false;
+    if (!tx.IsCoinBase()) {
+        for (unsigned int i = 0; i < tx.vin.size(); i++) {
+            const Coin& coin = view.AccessCoin(tx.vin[i].prevout);
+            if (coin.IsSpent())
+                continue; // missing inputs are reported by the caller
+            const CScript& prev = coin.out.scriptPubKey;
+            if (IsPQScript(prev))
+                continue;
+            if (fStrict)
+                return state.DoS(100, error("%s: %s spends a legacy address after the migration window", __func__, tx.GetHash().ToString()),
+                                 REJECT_INVALID, "bad-txns-legacy-input");
+            if (i == 0 && tx.IsCoinStake()) {
+                txnouttype type;
+                std::vector<std::vector<unsigned char> > sol;
+                fLegacyKernel = Solver(prev, type, sol) && (type == TX_PUBKEY || type == TX_PUBKEYHASH) &&
+                                ExtractDestination(prev, kernelDest);
+            }
+        }
+    }
+
+    for (const CTxOut& out : tx.vout) {
+        if (out.scriptPubKey.empty() && out.nValue == 0)
+            continue; // coinbase / coinstake marker
+        if (out.nValue == 0 && out.scriptPubKey.IsUnspendable())
+            continue; // data carrier, holds no coins
+        if (IsPQScript(out.scriptPubKey))
+            continue;
+        if (fLegacyKernel && !fStrict) {
+            CTxDestination dest;
+            if (ExtractDestination(out.scriptPubKey, dest) && dest == kernelDest)
+                continue; // legacy staker restaking to its own key during the window
+        }
+        return state.DoS(100, error("%s: %s pays a legacy address", __func__, tx.GetHash().ToString()),
+                         REJECT_INVALID, "bad-txns-legacy-output");
+    }
+    return true;
+}
+
 bool CheckPQColdStakeCoinstake(const CTransaction& tx, CAmount nValueIn, int nHeight, CValidationState& state)
 {
     // Applies to a coinstake that restakes to an OP_PQCOLDSTAKE script (spec 6b).
@@ -2143,6 +2213,9 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
 
         // Cache the sig ser hashes
         precomTxData.emplace_back(tx);
+
+        if (!CheckLegacyAddressRules(tx, view, pindex->nHeight, state))
+            return error("%s: %s", __func__, FormatStateMessage(state));
 
         if (!tx.IsCoinBase()) {
             if (!tx.IsCoinStake())

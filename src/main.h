@@ -214,6 +214,8 @@ void UnloadBlockIndex();
 int ActiveProtocol();
 
 /** v5.5: value rules of a coinstake that restakes to an OP_PQCOLDSTAKE script (spec 6b). */
+/** v5.5: no payments to legacy addresses from H_PQ; no spends of legacy coins from H_PQ_STRICT. */
+bool CheckLegacyAddressRules(const CTransaction& tx, const CCoinsViewCache& view, int nHeight, CValidationState& state);
 bool CheckPQColdStakeCoinstake(const CTransaction& tx, CAmount nValueIn, int nHeight, CValidationState& state);
 /** Process protocol messages received from a given node */
 bool ProcessMessages(CNode* pfrom, CConnman& connman, std::atomic<bool>& interrupt);

@@ -18,6 +18,10 @@ static const unsigned int MAX_BLOCK_SIZE_LEGACY = 1000000;
 static const unsigned int MAX_TX_SIZE_V55 = 1000000;
 /** v5.5: bound on the legacy signature-hash work of one transaction, see GetTxSighashCost(). */
 static const uint64_t MAX_TX_SIGHASH_COST_V55 = 100000000;
+/** v5.5 (owner decision 2026-12-08): migration window between UPGRADE_V55_PQ and
+ *  UPGRADE_V55_PQ_STRICT, 2 months of 1-minute blocks. Legacy addresses cannot receive
+ *  from UPGRADE_V55_PQ and cannot spend from UPGRADE_V55_PQ_STRICT. */
+static const int V55_MIGRATION_WINDOW_BLOCKS = 60 * 24 * 60;
 
 /** The maximum allowed number of signature check operations in a block (network rule) */
 static const unsigned int MAX_BLOCK_SIGOPS_CURRENT = MAX_BLOCK_SIZE_CURRENT / 50;

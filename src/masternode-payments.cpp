@@ -16,6 +16,17 @@
 #include "util.h"
 #include "utilmoneystr.h"
 #include "core_io.h"
+#include "script/pq.h"
+
+/** v5.5: from the upgrade height only post-quantum scripts can be paid (CheckLegacyAddressRules). */
+static bool PayeeAllowedAt(const CScript& payee, int nHeight)
+{
+    if (!Params().GetConsensus().NetworkUpgradeActive(nHeight, Consensus::UPGRADE_V55_PQ))
+        return true;
+    unsigned char alg;
+    uint256 keyhash;
+    return MatchPayToPQ(payee, alg, keyhash);
+}
 
 
 /** Object for who's going to get paid on which blocks */
@@ -310,10 +321,10 @@ void CMasternodePayments::FillBlockPayee(CMutableTransaction& txNew, const CBloc
     const Consensus::Params& consensus = Params().GetConsensus();
 
     //spork
-    if (!masternodePayments.GetBlockPayee(nHeight, payee)) {
+    if (!masternodePayments.GetBlockPayee(nHeight, payee) || !PayeeAllowedAt(payee, nHeight)) {
         //no masternode detected
         CMasternode* winningNode = mnodeman.GetCurrentMasterNode(1);
-        if (winningNode) {
+        if (winningNode && PayeeAllowedAt(winningNode->GetPayeeScript(), nHeight)) {
             payee = winningNode->GetPayeeScript();
         } else {
             LogPrint(BCLog::MASTERNODE,"CreateNewBlock: Failed to detect masternode to pay\n");
@@ -583,6 +594,9 @@ bool CMasternodePayments::IsScheduled(CMasternode& mn, int nNotBlockHeight)
 
 bool CMasternodePayments::AddWinningMasternode(CMasternodePaymentWinner& winnerIn)
 {
+    if (!PayeeAllowedAt(winnerIn.payee, winnerIn.nBlockHeight))
+        return false; // v5.5: legacy payee after the upgrade
+
     uint256 blockHash;
     if (!GetBlockHash(blockHash, winnerIn.nBlockHeight - 100)) {
         return false;
@@ -614,6 +628,11 @@ bool CMasternodePayments::AddWinningMasternode(CMasternodePaymentWinner& winnerI
 
 bool CMasternodeBlockPayees::IsTransactionValidV1(const CTransaction& txNew, int nBlockHeight) 
 {
+    // v5.5: votes for a payee that can no longer be paid (legacy address) do not count.
+    vecPayments.erase(std::remove_if(vecPayments.begin(), vecPayments.end(),
+        [nBlockHeight](const CMasternodePayee& p) { return !PayeeAllowedAt(p.scriptPubKey, nBlockHeight); }),
+        vecPayments.end());
+
     //require at least 6 signatures
     int nMaxSignatures = 0;
     for (CMasternodePayee& payee : vecPayments)

@@ -148,10 +148,12 @@ BOOST_AUTO_TEST_CASE(pq_wallet_receive_sign_spend)
                                  TransactionSignatureChecker(&tx, 0, value), &err));
         BOOST_CHECK_EQUAL(err, SCRIPT_ERR_OK);
 
-        // Fee estimation: the dummy scriptSig has exactly the size of the real one.
+        // Fee estimation: the dummy scriptSig is never smaller than the real one (at most the
+        // 1-2 bytes of a shorter real DER signature larger).
         SignatureData dummy;
         BOOST_REQUIRE(ProduceSignature(DummySignatureCreator(pwalletMain), spk, dummy));
-        BOOST_CHECK_EQUAL(dummy.scriptSig.size(), mtx.vin[0].scriptSig.size());
+        BOOST_CHECK(dummy.scriptSig.size() >= mtx.vin[0].scriptSig.size());
+        BOOST_CHECK(dummy.scriptSig.size() <= mtx.vin[0].scriptSig.size() + 2);
 
         // Message signing.
         const uint256 msg = uint256S("0xabcdef0123456789");
@@ -202,9 +204,27 @@ BOOST_AUTO_TEST_CASE(pq_coldstake_owner_and_staker)
     BOOST_CHECK(ownerDest == CTxDestination(CPQDestination(PQ_ALG_SLHDSA128S, owner.GetKeyHash())));
 }
 
+BOOST_AUTO_TEST_CASE(encrypted_wallet_with_only_pq_keys)
+{
+    // The passphrase is also checked through the post-quantum keys.
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    CTxDestination d;
+    BOOST_REQUIRE(pwalletMain->getNewPQAddress(d, "only", PQ_ALG_MLDSA44).result);
+    const SecureString pass("correct horse");
+    BOOST_REQUIRE(pwalletMain->EncryptWallet(pass));
+    BOOST_CHECK(pwalletMain->IsLocked());
+    BOOST_CHECK(!pwalletMain->Unlock(SecureString("wrong")));
+    BOOST_CHECK(pwalletMain->Unlock(pass));
+    CPQKey k;
+    BOOST_CHECK(pwalletMain->GetPQKey(boost::get<CPQDestination>(d).hash, k));
+}
+
 BOOST_AUTO_TEST_CASE(pq_keys_encrypted_wallet)
 {
     LOCK2(cs_main, pwalletMain->cs_wallet);
+    CKey legacyKey;
+    legacyKey.MakeNewKey(true);
+    BOOST_REQUIRE(pwalletMain->AddKeyPubKey(legacyKey, legacyKey.GetPubKey()));
     CTxDestination before;
     BOOST_REQUIRE(pwalletMain->getNewPQAddress(before, "before", PQ_ALG_MLDSA44).result);
     const uint256 hBefore = boost::get<CPQDestination>(before).hash;
