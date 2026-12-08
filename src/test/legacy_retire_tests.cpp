@@ -97,13 +97,13 @@ BOOST_AUTO_TEST_CASE(window_is_two_months)
     BOOST_CHECK_EQUAL(V55_MIGRATION_WINDOW_BLOCKS, 86400);
     BOOST_CHECK_EQUAL(Params().GetConsensus().nTargetSpacing, 60);
     // Every network with both heights set keeps exactly this window.
-    for (const std::string& net : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET}) {
+    for (const CBaseChainParams::Network net : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET}) {
         SelectParams(net);
         const Consensus::Params& c = Params().GetConsensus();
         const int a = c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight;
         const int b = c.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight;
         if (a != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT || b != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT)
-            BOOST_CHECK_MESSAGE(b - a == V55_MIGRATION_WINDOW_BLOCKS, net + ": strict height must be H_PQ + 2 months");
+            BOOST_CHECK_MESSAGE(b - a == V55_MIGRATION_WINDOW_BLOCKS, "strict height must be H_PQ + 2 months on network " << (int)net);
     }
     SelectParams(CBaseChainParams::REGTEST);
 }
