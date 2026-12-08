@@ -1023,6 +1023,108 @@ UniValue sendtoaddress(const JSONRPCRequest& request)
     return wtx.GetHash().GetHex();
 }
 
+UniValue sendfromaddress(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 3 || request.params.size() > 5)
+        throw std::runtime_error(
+            "sendfromaddress \"fromaddress\" \"toaddress\" amount ( \"comment\" \"comment-to\" )\n"
+            "\nSend an amount spending only the coins of one address of this wallet. The change goes back to\n"
+            "that address (after the v5.5 upgrade, change from an old L... address goes to a new Lq... address).\n"
+            "The largest coins of the address are used first. Locked coins and masternode collaterals are never spent.\n" +
+            HelpRequiringPassphrase() + "\n"
+
+            "\nArguments:\n"
+            "1. \"fromaddress\"  (string, required) The address of this wallet whose coins are spent.\n"
+            "2. \"toaddress\"    (string, required) The XLN address to send to.\n"
+            "3. \"amount\"       (numeric, required) The amount in XLN to send. eg 0.1\n"
+            "4. \"comment\"      (string, optional) A comment kept in your wallet.\n"
+            "5. \"comment-to\"   (string, optional) A comment kept in your wallet: who the payment is for.\n"
+
+            "\nResult:\n"
+            "\"transactionid\"  (string) The transaction id.\n"
+
+            "\nExamples:\n" +
+            HelpExampleCli("sendfromaddress", "\"LYJ7Qam6arMyAddress\" \"DMJRSsuU9zfyrvxVaAEFQqK4MxZg6vgeS6\" 0.1") +
+            HelpExampleRpc("sendfromaddress", "\"LYJ7Qam6arMyAddress\", \"DMJRSsuU9zfyrvxVaAEFQqK4MxZg6vgeS6\", 0.1"));
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+
+    const CTxDestination from = DecodeDestination(request.params[0].get_str());
+    if (!IsValidDestination(from))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid XLN address to send from");
+    if (IsMine(*pwalletMain, from) == ISMINE_NO)
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "The address to send from is not in this wallet");
+    const CTxDestination to = DecodeDestination(request.params[1].get_str());
+    if (!IsValidDestination(to))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid XLN address");
+
+    const CAmount nAmount = AmountFromValue(request.params[2]);
+    if (nAmount <= 0)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid amount");
+
+    CWalletTx wtx;
+    if (request.params.size() > 3 && !request.params[3].isNull() && !request.params[3].get_str().empty())
+        wtx.mapValue["comment"] = request.params[3].get_str();
+    if (request.params.size() > 4 && !request.params[4].isNull() && !request.params[4].get_str().empty())
+        wtx.mapValue["to"] = request.params[4].get_str();
+
+    EnsureWalletIsUnlocked();
+    if (!g_connman)
+        throw JSONRPCError(RPC_CLIENT_P2P_DISABLED, "Error: Peer-to-peer functionality missing or disabled");
+
+    // The spendable coins of the address (AvailableCoins already leaves out locked coins, masternode
+    // collaterals, immature rewards and, after the migration window, old-address coins), largest first.
+    std::vector<COutput> vAvailable;
+    pwalletMain->AvailableCoins(&vAvailable);
+    std::vector<const COutput*> vFrom;
+    CAmount nAtAddress = 0;
+    for (const COutput& out : vAvailable) {
+        CTxDestination dest;
+        if (!out.fSpendable || !ExtractDestination(out.tx->vout[out.i].scriptPubKey, dest) || !(dest == from))
+            continue;
+        vFrom.push_back(&out);
+        nAtAddress += out.Value();
+    }
+    std::sort(vFrom.begin(), vFrom.end(), [](const COutput* a, const COutput* b) { return a->Value() > b->Value(); });
+    if (nAtAddress < nAmount)
+        throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, strprintf("Insufficient funds: the address has %s XLN available", FormatMoney(nAtAddress)));
+
+    // Coin control: only the selected coins are used, all of them. Pick the largest ones that cover the
+    // amount plus a fee margin; if the fee turns out higher, add coins and try again.
+    CCoinControl coinControl;
+    coinControl.fAllowOtherInputs = false;
+    const bool fFromPQ = boost::get<CPQDestination>(&from) != nullptr;
+    if (fFromPQ || !Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ))
+        coinControl.destChange = from;
+    const CScript scriptPubKey = GetScriptForDestination(to);
+    CReserveKey reservekey(pwalletMain);
+    CAmount nFeeRequired = 0, nSelected = 0;
+    size_t nUsed = 0;
+    std::string strError;
+    for (int attempt = 0; ; ++attempt) {
+        // margin: twice the last fee asked for, at least 0.01 XLN (doubled on each retry), plus 0.001 XLN per coin
+        const CAmount nMargin = std::max(nFeeRequired * 2, (COIN / 100) << attempt) + (CAmount)(nUsed + 2) * (COIN / 1000);
+        while (nUsed < vFrom.size() && nSelected < nAmount + nMargin) {
+            coinControl.Select(COutPoint(vFrom[nUsed]->tx->GetHash(), vFrom[nUsed]->i));
+            nSelected += vFrom[nUsed]->Value();
+            ++nUsed;
+        }
+        if (pwalletMain->CreateTransaction(scriptPubKey, nAmount, wtx, reservekey, nFeeRequired, strError, &coinControl, ALL_COINS, (CAmount)0))
+            break;
+        // only a fee shortfall is worth another try with more coins (not e.g. "Transaction too large")
+        const bool fShort = strError.find("Insufficient funds") != std::string::npos || nSelected < nAmount + nFeeRequired;
+        if (!fShort || nUsed >= vFrom.size() || attempt >= 4) {
+            LogPrintf("sendfromaddress() : %s\n", strError);
+            throw JSONRPCError(RPC_WALLET_ERROR, strError);
+        }
+    }
+    const CWallet::CommitResult&& res = pwalletMain->CommitTransaction(wtx, reservekey, g_connman.get());
+    if (res.status != CWallet::CommitStatus::OK)
+        throw JSONRPCError(RPC_WALLET_ERROR, res.ToString());
+
+    return wtx.GetHash().GetHex();
+}
+
 UniValue listaddressgroupings(const JSONRPCRequest& request)
 {
     if (request.fHelp)
@@ -3541,6 +3643,7 @@ const CRPCCommand vWalletRPCCommands[] =
         { "wallet",             "lockunspent",              &lockunspent,              true  },
         { "wallet",             "sendmany",                 &sendmany,                 false },
         { "wallet",             "sendtoaddress",            &sendtoaddress,            false },
+        { "wallet",             "sendfromaddress",          &sendfromaddress,          false },
         { "wallet",             "settxfee",                 &settxfee,                 true  },
         { "wallet",             "setstakesplitthreshold",   &setstakesplitthreshold,   false },
         { "wallet",             "signmessage",              &signmessage,              true  },

@@ -45,6 +45,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
         {"rawdelegatestake", 3},
         {"rawdelegatestake", 4},
         {"sendtoaddress", 1},
+        {"sendfromaddress", 2},
         {"sendtoaddressix", 1},
         {"settxfee", 0},
         {"getreceivedbyaddress", 1},
