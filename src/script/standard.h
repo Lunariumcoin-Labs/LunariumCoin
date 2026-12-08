@@ -63,7 +63,7 @@ public:
     friend bool operator<(const CNoDestination &a, const CNoDestination &b) { return true; }
 };
 
-/** v5.5: TX_PQ destination, OP_PQCHECK <alg> <keyhash>; shown as a Bech32m xln1... address. */
+/** v5.5: TX_PQ destination, OP_PQCHECK <alg> <keyhash>; shown as a Base58Check "Lq..." address. */
 class CPQDestination {
 public:
     unsigned char alg{0};

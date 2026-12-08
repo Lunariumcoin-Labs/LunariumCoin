@@ -15,6 +15,8 @@
  *   ML-DSA-44 xi   = SHA256("XLN-PQ-v1/key/mldsa"  || seed)            (alg 1)
  *   SLH-DSA seed48 = SHA512("XLN-PQ-v1/key/slhdsa" || seed)[0..48]      (alg 2)
  *
+ * Text forms (Base58Check, 53 characters): address "Lq..." = alg + keyhash, secret "Sq..." = alg + seed.
+ *
  * The address commits to both public keys: keyhash = PQKeyHash(alg, pk_ecdsa, pk_pq).
  */
 
@@ -96,9 +98,9 @@ public:
     bool SignPQ(const uint256& hash, const std::string& ctx, std::vector<unsigned char>& sigOut) const;
 };
 
-/** Bech32m with a 5-bit version value followed by data bytes (helpers for addresses and secrets). */
-std::string EncodePQData(const std::string& hrp, unsigned char version, const unsigned char* data, size_t len);
-bool DecodePQData(const std::string& str, const std::string& hrp, unsigned char& version, std::vector<unsigned char>& data, size_t len);
+/** Base58Check of prefix || version || data (helpers for post-quantum addresses and secrets). */
+std::string EncodePQData(const std::vector<unsigned char>& prefix, unsigned char version, const unsigned char* data, size_t len);
+bool DecodePQData(const std::string& str, const std::vector<unsigned char>& prefix, unsigned char& version, std::vector<unsigned char>& data, size_t len);
 
 /** FIPS context of post-quantum signed messages (signmessagepq). */
 extern const std::string PQ_MSG_CONTEXT;
@@ -107,7 +109,7 @@ bool SignPQMessageHash(const CPQKey& key, const uint256& msgHash, std::vector<un
 /** True when blob is a valid signature of msgHash by the key with this alg and keyhash. */
 bool VerifyPQMessageHash(unsigned char alg, const uint256& keyhash, const uint256& msgHash, const std::vector<unsigned char>& blob);
 
-/** Text form of a post-quantum secret: Bech32m, prefix "xlnsec" (mainnet), data = alg + seed. */
+/** Text form of a post-quantum secret: Base58Check "Sq..." (mainnet), data = alg + seed. */
 std::string EncodePQSecret(const CPQKey& key);
 bool DecodePQSecret(const std::string& str, CPQKey& keyOut);
 

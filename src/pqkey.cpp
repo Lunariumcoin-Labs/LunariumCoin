@@ -4,7 +4,7 @@
 
 #include "pqkey.h"
 
-#include "bech32.h"
+#include "base58.h"
 #include "chainparams.h"
 #include "crypto/pq/pqsig.h"
 #include "crypto/sha256.h"
@@ -160,55 +160,30 @@ bool CPQKey::SignTx(const uint256& sighash, int nHashType, PQScriptSig& out) con
     return true;
 }
 
-static bool ConvertBits8to5(const std::vector<unsigned char>& in, std::vector<unsigned char>& out)
+std::string EncodePQData(const std::vector<unsigned char>& prefix, unsigned char version, const unsigned char* data, size_t len)
 {
-    int acc = 0, bits = 0;
-    for (unsigned char v : in) {
-        acc = ((acc << 8) | v) & 0xfff;
-        bits += 8;
-        while (bits >= 5) {
-            bits -= 5;
-            out.push_back((acc >> bits) & 31);
-        }
+    std::vector<unsigned char> v(prefix);
+    v.push_back(version);
+    v.insert(v.end(), data, data + len);
+    const std::string s = EncodeBase58Check(v);
+    memory_cleanse(v.data(), v.size());
+    return s;
+}
+
+bool DecodePQData(const std::string& str, const std::vector<unsigned char>& prefix, unsigned char& version, std::vector<unsigned char>& data, size_t len)
+{
+    if (str.size() > 64)
+        return false;
+    std::vector<unsigned char> v;
+    if (!DecodeBase58Check(str, v))
+        return false;
+    bool ok = v.size() == prefix.size() + 1 + len && std::equal(prefix.begin(), prefix.end(), v.begin());
+    if (ok) {
+        version = v[prefix.size()];
+        data.assign(v.begin() + prefix.size() + 1, v.end());
     }
-    if (bits) out.push_back((acc << (5 - bits)) & 31);
-    return true;
-}
-
-static bool ConvertBits5to8(const std::vector<unsigned char>& in, size_t from, std::vector<unsigned char>& out)
-{
-    int acc = 0, bits = 0;
-    for (size_t i = from; i < in.size(); i++) {
-        const unsigned char v = in[i];
-        if (v >> 5) return false;
-        acc = ((acc << 5) | v) & 0xfff;
-        bits += 5;
-        while (bits >= 8) {
-            bits -= 8;
-            out.push_back((acc >> bits) & 255);
-        }
-    }
-    // Strict: no leftover full byte and zero padding bits.
-    return bits < 5 && ((acc << (8 - bits)) & 255) == 0;
-}
-
-std::string EncodePQData(const std::string& hrp, unsigned char version, const unsigned char* data, size_t len)
-{
-    std::vector<unsigned char> values;
-    values.push_back(version);
-    ConvertBits8to5(std::vector<unsigned char>(data, data + len), values);
-    return bech32::EncodeM(hrp, values);
-}
-
-bool DecodePQData(const std::string& str, const std::string& hrp, unsigned char& version, std::vector<unsigned char>& data, size_t len)
-{
-    if (str.size() > 90) return false;
-    const auto dec = bech32::DecodeM(str);
-    if (dec.first != hrp || dec.second.empty()) return false;
-    version = dec.second[0];
-    data.clear();
-    if (!ConvertBits5to8(dec.second, 1, data)) return false;
-    return data.size() == len;
+    memory_cleanse(v.data(), v.size());
+    return ok;
 }
 
 const std::string PQ_MSG_CONTEXT = "XLN-PQ-v1/msg";
@@ -249,14 +224,14 @@ bool VerifyPQMessageHash(unsigned char alg, const uint256& keyhash, const uint25
 std::string EncodePQSecret(const CPQKey& key)
 {
     if (!key.IsValid()) return "";
-    return EncodePQData(Params().PQSecretHRP(), key.GetAlg(), key.GetSeed().data(), key.GetSeed().size());
+    return EncodePQData(Params().PQSecretPrefix(), key.GetAlg(), key.GetSeed().data(), key.GetSeed().size());
 }
 
 bool DecodePQSecret(const std::string& str, CPQKey& keyOut)
 {
     unsigned char alg;
     std::vector<unsigned char> data;
-    if (!DecodePQData(str, Params().PQSecretHRP(), alg, data, PQ_KEY_SEED_SIZE))
+    if (!DecodePQData(str, Params().PQSecretPrefix(), alg, data, PQ_KEY_SEED_SIZE))
         return false;
     const bool ok = keyOut.Set(alg, data.data());
     memory_cleanse(data.data(), data.size());

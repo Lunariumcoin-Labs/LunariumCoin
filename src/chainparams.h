@@ -66,9 +66,17 @@ public:
 
     /** Return the BIP70 network string (main, test or regtest) */
     std::string NetworkIDString() const { return strNetworkID; }
-    /** v5.5: Bech32m prefix of post-quantum addresses (xln1...) and of exported post-quantum secrets. */
-    std::string PQAddressHRP() const { return strNetworkID == "main" ? "xln" : (strNetworkID == "test" ? "txln" : "rxln"); }
-    std::string PQSecretHRP() const { return PQAddressHRP() + "sec"; }
+    /** v5.5: 2-byte Base58Check prefixes of post-quantum addresses and exported secrets
+     *  (payload alg + 32 bytes, 53 characters). Mainnet: addresses "Lq...", secrets "Sq...";
+     *  testnet and regtest: "Tq..." and "Uq...". No legacy L address starts with "Lq". */
+    std::vector<unsigned char> PQAddressPrefix() const
+    {
+        return strNetworkID == "main" ? std::vector<unsigned char>{0x1e, 0x5f} : std::vector<unsigned char>{0x29, 0x17};
+    }
+    std::vector<unsigned char> PQSecretPrefix() const
+    {
+        return strNetworkID == "main" ? std::vector<unsigned char>{0x27, 0x8f} : std::vector<unsigned char>{0x2a, 0x9f};
+    }
     const std::vector<CDNSSeedData>& DNSSeeds() const { return vSeeds; }
     const std::vector<unsigned char>& Base58Prefix(Base58Type type) const { return base58Prefixes[type]; }
     /** Second pubkey/script prefix (e.g. 'L' addresses); always initialized; decode accepts both when they differ. */

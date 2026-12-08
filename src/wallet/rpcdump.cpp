@@ -106,7 +106,7 @@ UniValue importprivkey(const JSONRPCRequest& request)
     const bool fRescan = (request.params.size() > 2 ? request.params[2].get_bool() : true);
 
     {
-        // v5.5 post-quantum secret (xlnsec1..., from dumpprivkey of an xln1... address).
+        // v5.5 post-quantum secret (Sq..., from dumpprivkey of an Lq... address).
         CPQKey pqkey;
         if (DecodePQSecret(strSecret, pqkey)) {
             LOCK2(cs_main, pwalletMain->cs_wallet);
@@ -572,7 +572,7 @@ UniValue dumpwallet(const JSONRPCRequest& request)
     std::set<uint256> setPQ;
     pwalletMain->GetPQKeyHashes(setPQ);
     if (!setPQ.empty())
-        file << "\n# Post-quantum (xln1...) keys\n";
+        file << "\n# Post-quantum (Lq...) keys\n";
     for (const uint256& h : setPQ) {
         CPQKey pqkey;
         if (!pwalletMain->GetPQKey(h, pqkey))

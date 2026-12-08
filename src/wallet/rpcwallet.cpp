@@ -476,7 +476,7 @@ UniValue getnewpqaddress(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() > 2)
         throw std::runtime_error(
             "getnewpqaddress ( \"label\" \"type\" )\n"
-            "\nReturns a new post-quantum (v5.5) XLN address for receiving payments, xln1...\n"
+            "\nReturns a new post-quantum (v5.5) XLN address for receiving payments, Lq...\n"
             "Coins sent to it are protected by a hybrid ECDSA + post-quantum signature.\n"
             "The network accepts payments to these addresses only from the v5.5 upgrade height.\n" +
             HelpRequiringPassphrase() + "\n"
@@ -487,7 +487,7 @@ UniValue getnewpqaddress(const JSONRPCRequest& request)
             "               or \"vault\" (SLH-DSA-SHA2-128s: larger, slower signatures, hash-based, for long-term storage).\n"
 
             "\nResult:\n"
-            "\"address\"    (string) The new xln1... address\n"
+            "\"address\"    (string) The new Lq... address\n"
 
             "\nExamples:\n" +
             HelpExampleCli("getnewpqaddress", "") + HelpExampleCli("getnewpqaddress", "\"savings\" \"vault\"") +
@@ -518,19 +518,19 @@ UniValue signmessagepq(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() != 2)
         throw std::runtime_error(
             "signmessagepq \"address\" \"message\"\n"
-            "\nSign a message with the post-quantum (hybrid) key of an xln1... address." +
+            "\nSign a message with the post-quantum (hybrid) key of an Lq... address." +
             HelpRequiringPassphrase() + "\n"
 
             "\nArguments:\n"
-            "1. \"address\"  (string, required) The xln1... address whose key signs.\n"
+            "1. \"address\"  (string, required) The Lq... address whose key signs.\n"
             "2. \"message\"  (string, required) The message.\n"
 
             "\nResult:\n"
             "\"signature\"   (string) The signature in base 64 (several KB: it carries the public keys)\n"
 
             "\nExamples:\n" +
-            HelpExampleCli("signmessagepq", "\"xln1p...\" \"my message\"") +
-            HelpExampleCli("verifymessagepq", "\"xln1p...\" \"signature\" \"my message\""));
+            HelpExampleCli("signmessagepq", "\"Lq...\" \"my message\"") +
+            HelpExampleCli("verifymessagepq", "\"Lq...\" \"signature\" \"my message\""));
 
     LOCK2(cs_main, pwalletMain->cs_wallet);
     EnsureWalletIsUnlocked();
@@ -538,7 +538,7 @@ UniValue signmessagepq(const JSONRPCRequest& request)
     const CTxDestination dest = DecodeDestination(request.params[0].get_str());
     const CPQDestination* pq = boost::get<CPQDestination>(&dest);
     if (!pq)
-        throw JSONRPCError(RPC_TYPE_ERROR, "Not a post-quantum (xln1...) address");
+        throw JSONRPCError(RPC_TYPE_ERROR, "Not a post-quantum (Lq...) address");
     CPQKey key;
     if (!pwalletMain->GetPQKey(pq->hash, key))
         throw JSONRPCError(RPC_WALLET_ERROR, "Private key not available");

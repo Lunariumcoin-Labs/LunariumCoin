@@ -586,10 +586,10 @@ UniValue verifymessagepq(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() != 3)
         throw std::runtime_error(
             "verifymessagepq \"address\" \"signature\" \"message\"\n"
-            "\nVerify a message signed with signmessagepq by a post-quantum (xln1...) address.\n"
+            "\nVerify a message signed with signmessagepq by a post-quantum (Lq...) address.\n"
 
             "\nArguments:\n"
-            "1. \"address\"    (string, required) The xln1... address.\n"
+            "1. \"address\"    (string, required) The Lq... address.\n"
             "2. \"signature\"  (string, required) The base 64 signature from signmessagepq.\n"
             "3. \"message\"    (string, required) The message that was signed.\n"
 
@@ -597,12 +597,12 @@ UniValue verifymessagepq(const JSONRPCRequest& request)
             "true|false   (boolean) If both the ECDSA and the post-quantum signatures are valid for this address.\n"
 
             "\nExamples:\n" +
-            HelpExampleCli("verifymessagepq", "\"xln1p...\" \"signature\" \"my message\""));
+            HelpExampleCli("verifymessagepq", "\"Lq...\" \"signature\" \"my message\""));
 
     const CTxDestination dest = DecodeDestination(request.params[0].get_str());
     const CPQDestination* pq = boost::get<CPQDestination>(&dest);
     if (!pq)
-        throw JSONRPCError(RPC_TYPE_ERROR, "Not a post-quantum (xln1...) address");
+        throw JSONRPCError(RPC_TYPE_ERROR, "Not a post-quantum (Lq...) address");
 
     bool fInvalid = false;
     const std::vector<unsigned char> blob = DecodeBase64(request.params[1].get_str().c_str(), &fInvalid);

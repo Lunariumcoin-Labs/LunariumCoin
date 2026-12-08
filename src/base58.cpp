@@ -281,7 +281,7 @@ public:
 
     std::string operator()(const CPQDestination& id) const
     {
-        return EncodePQData(m_params.PQAddressHRP(), id.alg, id.hash.begin(), id.hash.size());
+        return EncodePQData(m_params.PQAddressPrefix(), id.alg, id.hash.begin(), id.hash.size());
     }
 
     std::string operator()(const CNoDestination& no) const { return ""; }
@@ -292,10 +292,10 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
     std::vector<unsigned char> data;
     uint160 hash;
     {
-        // v5.5 post-quantum address: Bech32m "xln1" + alg + 32-byte keyhash.
+        // v5.5 post-quantum address: Base58Check "Lq..." = prefix + alg + 32-byte keyhash.
         unsigned char alg;
         std::vector<unsigned char> pqdata;
-        if (DecodePQData(str, params.PQAddressHRP(), alg, pqdata, 32) && IsKnownPQAlgorithm(alg))
+        if (DecodePQData(str, params.PQAddressPrefix(), alg, pqdata, 32) && IsKnownPQAlgorithm(alg))
             return CPQDestination(alg, uint256(pqdata));
     }
     if (DecodeBase58Check(str, data)) {
@@ -354,7 +354,7 @@ public:
 
     std::string operator()(const CPQDestination& id) const
     {
-        return EncodePQData(m_params.PQAddressHRP(), id.alg, id.hash.begin(), id.hash.size());
+        return EncodePQData(m_params.PQAddressPrefix(), id.alg, id.hash.begin(), id.hash.size());
     }
 
     std::string operator()(const CNoDestination& no) const { return ""; }

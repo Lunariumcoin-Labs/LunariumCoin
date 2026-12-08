@@ -2292,7 +2292,7 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend,
         std::vector<std::vector<unsigned char> > recSol;
         if (Solver(rec.scriptPubKey, recType, recSol) && (recType == TX_PQ || recType == TX_PQ_COLDSTAKE) &&
                 !Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ)) {
-            strFailReason = _("Post-quantum (xln1...) addresses can receive coins only after the v5.5 network upgrade");
+            strFailReason = _("Post-quantum (Lq...) addresses can receive coins only after the v5.5 network upgrade");
             return false;
         }
     }

@@ -2,11 +2,12 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-// v5.5 wallet support for post-quantum (xln1...) addresses.
+// v5.5 wallet support for post-quantum ("Lq...") addresses.
 
 #include "wallet/test/wallet_test_fixture.h"
 
 #include "base58.h"
+#include "chainparams.h"
 #include "bech32.h"
 #include "policy/policy.h"
 #include "pqkey.h"
@@ -84,16 +85,20 @@ BOOST_AUTO_TEST_CASE(pq_key_derivation_and_secret)
     BOOST_CHECK(v.GetKeyHash() != a.GetKeyHash());          // alg is part of the derivation and hash
     BOOST_CHECK(!(v.GetPubKey().pkEcdsa == a.GetPubKey().pkEcdsa));
 
-    // Secret text round trip; a typo is caught by the checksum.
+    // Secret text round trip ("Sq..."); a typo is caught by the checksum.
     const std::string secret = EncodePQSecret(a);
-    BOOST_CHECK(secret.compare(0, 7, "xlnsec1") == 0);
+    BOOST_CHECK(secret.compare(0, 2, "Sq") == 0);
+    BOOST_CHECK_EQUAL(secret.size(), 53U);
     CPQKey c;
     BOOST_REQUIRE(DecodePQSecret(secret, c));
     BOOST_CHECK(c.GetPubKey() == a.GetPubKey());
     std::string typo = secret;
-    typo[10] = (typo[10] == 'q') ? 'p' : 'q';
+    typo[10] = (typo[10] == 'z') ? 'y' : 'z';
     BOOST_CHECK(!DecodePQSecret(typo, c));
-    BOOST_CHECK(!DecodePQSecret("xlnsec1", c));
+    BOOST_CHECK(!DecodePQSecret("Sq", c));
+    // A secret is not an address and an address is not a secret.
+    BOOST_CHECK(!IsValidDestination(DecodeDestination(secret)));
+    BOOST_CHECK(!DecodePQSecret(EncodeDestination(CPQDestination(PQ_ALG_MLDSA44, a.GetKeyHash())), c));
 }
 
 BOOST_AUTO_TEST_CASE(pq_address_text)
@@ -102,27 +107,31 @@ BOOST_AUTO_TEST_CASE(pq_address_text)
     BOOST_REQUIRE(k.Set(PQ_ALG_MLDSA44, Seed(7).data()));
     const CTxDestination dest = CPQDestination(PQ_ALG_MLDSA44, k.GetKeyHash());
     const std::string addr = EncodeDestination(dest);
-    BOOST_CHECK(addr.compare(0, 5, "xln1p") == 0); // alg 1 is the Bech32 character 'p'
-    BOOST_CHECK_EQUAL(addr.size(), 63U);
+    BOOST_CHECK(addr.compare(0, 2, "Lq") == 0);
+    BOOST_CHECK_EQUAL(addr.size(), 53U);
     BOOST_CHECK(DecodeDestination(addr) == dest);
 
-    // Upper case is accepted, mixed case and typos are not.
-    std::string upper = addr;
-    for (char& c : upper) c = (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c;
-    BOOST_CHECK(DecodeDestination(upper) == dest);
-    std::string mixed = addr;
-    mixed[0] = 'X';
-    BOOST_CHECK(!IsValidDestination(DecodeDestination(mixed)));
+    // A typo is caught by the checksum.
     std::string typo = addr;
-    typo[20] = (typo[20] == 'q') ? 'p' : 'q';
+    typo[20] = (typo[20] == 'z') ? 'y' : 'z';
     BOOST_CHECK(!IsValidDestination(DecodeDestination(typo)));
 
-    // Vault address: alg 2 = 'z'. Unknown algorithms are not addresses.
+    // Vault address also starts with "Lq"; unknown algorithms are not addresses.
     const CTxDestination vault = CPQDestination(PQ_ALG_SLHDSA128S, k.GetKeyHash());
-    BOOST_CHECK(EncodeDestination(vault).compare(0, 5, "xln1z") == 0);
-    BOOST_CHECK(!IsValidDestination(DecodeDestination(EncodePQData("xln", 3, k.GetKeyHash().begin(), 32))));
-    // Wrong prefix (testnet) is not a mainnet address.
-    BOOST_CHECK(!IsValidDestination(DecodeDestination(EncodePQData("txln", 1, k.GetKeyHash().begin(), 32))));
+    BOOST_CHECK(EncodeDestination(vault).compare(0, 2, "Lq") == 0);
+    BOOST_CHECK(!(DecodeDestination(EncodeDestination(vault)) == dest));
+    BOOST_CHECK(DecodeDestination(EncodeDestination(vault)) == vault);
+    BOOST_CHECK(!IsValidDestination(DecodeDestination(EncodePQData(Params().PQAddressPrefix(), 3, k.GetKeyHash().begin(), 32))));
+    // Testnet prefix ("Tq...") is not a mainnet address.
+    const std::vector<unsigned char> testPrefix{0x29, 0x17};
+    const std::string testAddr = EncodePQData(testPrefix, 1, k.GetKeyHash().begin(), 32);
+    BOOST_CHECK(testAddr.compare(0, 2, "Tq") == 0);
+    BOOST_CHECK(!IsValidDestination(DecodeDestination(testAddr)));
+
+    // Every possible keyhash gives "Lq" (smallest and largest payloads).
+    const std::vector<unsigned char> lo(32, 0x00), hi(32, 0xff);
+    BOOST_CHECK(EncodePQData(Params().PQAddressPrefix(), 0, lo.data(), 32).compare(0, 2, "Lq") == 0);
+    BOOST_CHECK(EncodePQData(Params().PQAddressPrefix(), 0xff, hi.data(), 32).compare(0, 2, "Lq") == 0);
 
     // Script <-> destination.
     const CScript script = GetScriptForDestination(dest);
