@@ -360,7 +360,9 @@ UniValue createsporkkeypq(const JSONRPCRequest& request)
             HelpExampleCli("createsporkkeypq", "") + HelpExampleRpc("createsporkkeypq", ""));
 
     unsigned char seed[pqsig::SLHDSA128S_SEED_SIZE];
-    GetStrongRandBytes(seed, sizeof(seed));
+    // GetStrongRandBytes hands out at most 32 bytes per call (it asserts num <= 32): fill the 48-byte seed in parts.
+    for (size_t nDone = 0; nDone < sizeof(seed); nDone += 32)
+        GetStrongRandBytes(seed + nDone, (int)std::min<size_t>(32, sizeof(seed) - nDone));
     std::vector<unsigned char> pk, sk;
     const bool fOk = pqsig::SLHDSA128s_KeyFromSeed(seed, pk, sk);
     memory_cleanse(seed, sizeof(seed));
