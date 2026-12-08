@@ -116,6 +116,53 @@ bool CBasicKeyStore::HaveWatchOnly() const
     return (!setWatchOnly.empty());
 }
 
+bool CBasicKeyStore::AddPQKey(const CPQKey& key)
+{
+    if (!key.IsValid())
+        return false;
+    LOCK(cs_KeyStore);
+    const uint256 h = key.GetKeyHash();
+    mapPQPubKeys[h] = key.GetPubKey();
+    mapPQSeeds[h] = key.GetSeed();
+    return true;
+}
+
+bool CBasicKeyStore::HavePQKey(const uint256& keyhash) const
+{
+    LOCK(cs_KeyStore);
+    return mapPQPubKeys.count(keyhash) > 0;
+}
+
+bool CBasicKeyStore::GetPQKey(const uint256& keyhash, CPQKey& keyOut) const
+{
+    LOCK(cs_KeyStore);
+    const auto itPub = mapPQPubKeys.find(keyhash);
+    const auto itSeed = mapPQSeeds.find(keyhash);
+    if (itPub == mapPQPubKeys.end() || itSeed == mapPQSeeds.end())
+        return false;
+    if (!keyOut.Set(itPub->second.alg, itSeed->second.data()))
+        return false;
+    return keyOut.GetPubKey() == itPub->second;
+}
+
+bool CBasicKeyStore::GetPQPubKey(const uint256& keyhash, CPQPubKey& pubOut) const
+{
+    LOCK(cs_KeyStore);
+    const auto it = mapPQPubKeys.find(keyhash);
+    if (it == mapPQPubKeys.end())
+        return false;
+    pubOut = it->second;
+    return true;
+}
+
+void CBasicKeyStore::GetPQKeyHashes(std::set<uint256>& setOut) const
+{
+    LOCK(cs_KeyStore);
+    setOut.clear();
+    for (const auto& it : mapPQPubKeys)
+        setOut.insert(it.first);
+}
+
 bool CBasicKeyStore::HaveKey(const CKeyID& address) const
 {
     bool result;

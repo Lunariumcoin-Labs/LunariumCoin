@@ -66,6 +66,9 @@ public:
 
     /** Return the BIP70 network string (main, test or regtest) */
     std::string NetworkIDString() const { return strNetworkID; }
+    /** v5.5: Bech32m prefix of post-quantum addresses (xln1...) and of exported post-quantum secrets. */
+    std::string PQAddressHRP() const { return strNetworkID == "main" ? "xln" : (strNetworkID == "test" ? "txln" : "rxln"); }
+    std::string PQSecretHRP() const { return PQAddressHRP() + "sec"; }
     const std::vector<CDNSSeedData>& DNSSeeds() const { return vSeeds; }
     const std::vector<unsigned char>& Base58Prefix(Base58Type type) const { return base58Prefixes[type]; }
     /** Second pubkey/script prefix (e.g. 'L' addresses); always initialized; decode accepts both when they differ. */

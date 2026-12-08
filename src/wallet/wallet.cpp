@@ -222,6 +222,86 @@ bool CWallet::LoadCryptedKey(const CPubKey& vchPubKey, const std::vector<unsigne
     return CCryptoKeyStore::AddCryptedKey(vchPubKey, vchCryptedSecret);
 }
 
+bool CWallet::AddPQKey(const CPQKey& key)
+{
+    LOCK(cs_wallet);
+    if (!CCryptoKeyStore::AddPQKey(key))
+        return false;
+    const uint256 h = key.GetKeyHash();
+    if (!mapPQKeyCreateTime.count(h))
+        mapPQKeyCreateTime[h] = GetTime();
+    if (!fFileBacked || IsCrypted())
+        return true; // the encrypted path writes in AddCryptedPQKey
+    std::vector<unsigned char> seed(key.GetSeed().begin(), key.GetSeed().end());
+    const bool ok = CWalletDB(strWalletFile).WritePQKey(key.GetPubKey(), seed, mapPQKeyCreateTime[h]);
+    memory_cleanse(seed.data(), seed.size());
+    return ok;
+}
+
+bool CWallet::AddCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned char>& vchCryptedSeed)
+{
+    if (!CCryptoKeyStore::AddCryptedPQKey(pub, vchCryptedSeed))
+        return false;
+    if (!fFileBacked)
+        return true;
+    LOCK(cs_wallet);
+    const uint256 h = pub.GetKeyHash();
+    if (!mapPQKeyCreateTime.count(h))
+        mapPQKeyCreateTime[h] = GetTime();
+    if (pwalletdbEncryption)
+        return pwalletdbEncryption->WriteCryptedPQKey(pub, vchCryptedSeed, mapPQKeyCreateTime[h]);
+    return CWalletDB(strWalletFile).WriteCryptedPQKey(pub, vchCryptedSeed, mapPQKeyCreateTime[h]);
+}
+
+bool CWallet::LoadPQKey(const CPQKey& key, int64_t nCreateTime)
+{
+    mapPQKeyCreateTime[key.GetKeyHash()] = nCreateTime;
+    if (nCreateTime && (!nTimeFirstKey || nCreateTime < nTimeFirstKey))
+        nTimeFirstKey = nCreateTime;
+    return CCryptoKeyStore::AddPQKey(key);
+}
+
+bool CWallet::LoadCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned char>& vchCryptedSeed, int64_t nCreateTime)
+{
+    mapPQKeyCreateTime[pub.GetKeyHash()] = nCreateTime;
+    if (nCreateTime && (!nTimeFirstKey || nCreateTime < nTimeFirstKey))
+        nTimeFirstKey = nCreateTime;
+    return CCryptoKeyStore::AddCryptedPQKey(pub, vchCryptedSeed);
+}
+
+PairResult CWallet::getNewPQAddress(CTxDestination& ret, const std::string& label, unsigned char alg)
+{
+    LOCK(cs_wallet);
+    if (IsLocked())
+        return PairResult(false, new std::string(_("Please unlock the wallet to create a post-quantum address.")));
+    CPQKey key;
+    if (!key.MakeNew(alg))
+        return PairResult(false, new std::string(_("Post-quantum key generation failed.")));
+    if (!AddPQKey(key))
+        return PairResult(false, new std::string(_("Could not save the post-quantum key.")));
+    const CTxDestination dest = CPQDestination(alg, key.GetKeyHash());
+    if (!SetAddressBook(dest, label, AddressBook::AddressBookPurpose::RECEIVE))
+        throw std::runtime_error("CWallet::getNewPQAddress() : SetAddressBook failed");
+    ret = dest;
+    return PairResult(true);
+}
+
+bool CWallet::ImportPQKey(const CPQKey& key, const std::string& label, int64_t nCreateTime)
+{
+    LOCK(cs_wallet);
+    const uint256 h = key.GetKeyHash();
+    const CTxDestination dest = CPQDestination(key.GetAlg(), h);
+    SetAddressBook(dest, label, AddressBook::AddressBookPurpose::RECEIVE);
+    if (HavePQKey(h))
+        return false;
+    mapPQKeyCreateTime[h] = nCreateTime;
+    if (nCreateTime && (!nTimeFirstKey || nCreateTime < nTimeFirstKey))
+        nTimeFirstKey = nCreateTime;
+    if (!AddPQKey(key))
+        throw std::runtime_error("CWallet::ImportPQKey() : could not add the key (is the wallet unlocked?)");
+    return true;
+}
+
 bool CWallet::AddCScript(const CScript& redeemScript)
 {
     if (!CCryptoKeyStore::AddCScript(redeemScript))
@@ -343,6 +423,9 @@ bool CWallet::Unlock(const CKeyingMaterial& vMasterKeyIn)
             if (fDecryptionThoroughlyChecked)
                 break;
         }
+
+        if (keyPass && !keyFail && !CheckPQDecryption(vMasterKeyIn))
+            keyFail = true;
 
         if (keyPass && keyFail) {
             LogPrintf("The wallet is probably corrupted: Some keys decrypt but not all.\n");
@@ -2204,6 +2287,14 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend,
             return false;
         }
         nValue += rec.nAmount;
+        // v5.5: the network relays payments to post-quantum scripts only from the upgrade height.
+        txnouttype recType;
+        std::vector<std::vector<unsigned char> > recSol;
+        if (Solver(rec.scriptPubKey, recType, recSol) && (recType == TX_PQ || recType == TX_PQ_COLDSTAKE) &&
+                !Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ)) {
+            strFailReason = _("Post-quantum (xln1...) addresses can receive coins only after the v5.5 network upgrade");
+            return false;
+        }
     }
     if (vecSend.empty() || nValue < 0) {
         strFailReason = _("Transaction amounts must be positive");
@@ -3132,6 +3223,8 @@ public:
         if (keystore.HaveKey(keyId))
             vKeys.push_back(keyId);
     }
+
+    void operator()(const CPQDestination& none) {}
 
     void operator()(const CScriptID& scriptId)
     {

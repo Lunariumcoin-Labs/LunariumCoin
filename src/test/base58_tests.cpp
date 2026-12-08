@@ -89,6 +89,10 @@ public:
     {
         return (exp_addrType == "script");
     }
+    bool operator()(const CPQDestination &id) const
+    {
+        return (exp_addrType == "postquantum");
+    }
     bool operator()(const CNoDestination &no) const
     {
         return (exp_addrType == "none");
@@ -111,6 +115,10 @@ public:
     {
         uint160 exp_key(exp_payload);
         return exp_key == id;
+    }
+    bool operator()(const CPQDestination &id) const
+    {
+        return exp_payload.size() == 32 && uint256(exp_payload) == id.hash;
     }
     bool operator()(const CNoDestination &no) const
     {

@@ -424,6 +424,8 @@ libbitcoin_common_a_SOURCES = \
   crypto/pq/pqsig.cpp \
   crypto/pq/pqsig.h \
   crypto/pq/pqsig_sign.cpp \
+  pqkey.cpp \
+  pqkey.h \
   script/pq.cpp \
   script/pq.h \
   $(BITCOIN_CORE_H)

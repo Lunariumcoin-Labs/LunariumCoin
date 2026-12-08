@@ -149,9 +149,17 @@ protected:
     bool EncryptKeys(CKeyingMaterial& vMasterKeyIn);
 
     CryptedKeyMap mapCryptedKeys;
+    //! v5.5: encrypted post-quantum seeds by keyhash (IV = keyhash).
+    std::map<uint256, std::vector<unsigned char> > mapCryptedPQSeeds;
 
 public:
     CCryptoKeyStore() : fUseCrypto(false) { }
+
+    bool AddPQKey(const CPQKey& key) override;
+    bool GetPQKey(const uint256& keyhash, CPQKey& keyOut) const override;
+    virtual bool AddCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned char>& vchCryptedSeed);
+    //! True when the master key decrypts this post-quantum seed (used to check a passphrase).
+    bool CheckPQDecryption(const CKeyingMaterial& vMasterKeyIn) const;
 
     bool IsCrypted() const
     {

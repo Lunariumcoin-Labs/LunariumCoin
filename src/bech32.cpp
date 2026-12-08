@@ -115,22 +115,26 @@ data ExpandHRP(const std::string& hrp)
     return ret;
 }
 
+/** BIP 173 (Bech32) and BIP 350 (Bech32m) checksum constants. */
+const uint32_t BECH32_CONST = 1;
+const uint32_t BECH32M_CONST = 0x2bc830a3;
+
 /** Verify a checksum. */
-bool VerifyChecksum(const std::string& hrp, const data& values)
+bool VerifyChecksum(const std::string& hrp, const data& values, uint32_t check = BECH32_CONST)
 {
     // PolyMod computes what value to xor into the final values to make the checksum 0. However,
     // if we required that the checksum was 0, it would be the case that appending a 0 to a valid
     // list of values would result in a new valid list. For that reason, Bech32 requires the
     // resulting checksum to be 1 instead.
-    return PolyMod(Cat(ExpandHRP(hrp), values)) == 1;
+    return PolyMod(Cat(ExpandHRP(hrp), values)) == check;
 }
 
 /** Create a checksum. */
-data CreateChecksum(const std::string& hrp, const data& values)
+data CreateChecksum(const std::string& hrp, const data& values, uint32_t check = BECH32_CONST)
 {
     data enc = Cat(ExpandHRP(hrp), values);
     enc.resize(enc.size() + 6); // Append 6 zeroes
-    uint32_t mod = PolyMod(enc) ^ 1; // Determine what to XOR into those 6 zeroes.
+    uint32_t mod = PolyMod(enc) ^ check; // Determine what to XOR into those 6 zeroes.
     data ret(6);
     for (size_t i = 0; i < 6; ++i) {
         // Convert the 5-bit groups in mod to checksum values.
@@ -144,9 +148,8 @@ data CreateChecksum(const std::string& hrp, const data& values)
 namespace bech32
 {
 
-/** Encode a Bech32 string. */
-std::string Encode(const std::string& hrp, const data& values) {
-    data checksum = CreateChecksum(hrp, values);
+static std::string EncodeImpl(const std::string& hrp, const data& values, uint32_t check) {
+    data checksum = CreateChecksum(hrp, values, check);
     data combined = Cat(values, checksum);
     std::string ret = hrp + '1';
     ret.reserve(ret.size() + combined.size());
@@ -159,8 +162,7 @@ std::string Encode(const std::string& hrp, const data& values) {
     return ret;
 }
 
-/** Decode a Bech32 string. */
-std::pair<std::string, data> Decode(const std::string& str) {
+static std::pair<std::string, data> DecodeImpl(const std::string& str, uint32_t check) {
     bool lower = false, upper = false;
     for (size_t i = 0; i < str.size(); ++i) {
         unsigned char c = str[i];
@@ -186,10 +188,22 @@ std::pair<std::string, data> Decode(const std::string& str) {
     for (size_t i = 0; i < pos; ++i) {
         hrp += LowerCase(str[i]);
     }
-    if (!VerifyChecksum(hrp, values)) {
+    if (!VerifyChecksum(hrp, values, check)) {
         return {};
     }
     return {hrp, data(values.begin(), values.end() - 6)};
 }
+
+/** Encode a Bech32 string. */
+std::string Encode(const std::string& hrp, const data& values) { return EncodeImpl(hrp, values, BECH32_CONST); }
+
+/** Decode a Bech32 string. */
+std::pair<std::string, data> Decode(const std::string& str) { return DecodeImpl(str, BECH32_CONST); }
+
+/** Encode a Bech32m string. */
+std::string EncodeM(const std::string& hrp, const data& values) { return EncodeImpl(hrp, values, BECH32M_CONST); }
+
+/** Decode a Bech32m string. */
+std::pair<std::string, data> DecodeM(const std::string& str) { return DecodeImpl(str, BECH32M_CONST); }
 
 } // namespace bech32

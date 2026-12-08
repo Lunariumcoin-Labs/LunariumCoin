@@ -94,6 +94,23 @@ bool CWalletDB::WriteKeyMetadata(const CPubKey& vchPubKey, const CKeyMetadata& k
     return Write(std::make_pair(std::string("keymeta"), vchPubKey), keyMeta, true);
 }
 
+bool CWalletDB::WritePQKey(const CPQPubKey& pub, const std::vector<unsigned char>& seed, int64_t nCreateTime)
+{
+    nWalletDBUpdateCounter++;
+    return Write(std::make_pair(std::string("pqkey"), pub.GetKeyHash()),
+                 std::make_pair(pub, std::make_pair(seed, nCreateTime)), false);
+}
+
+bool CWalletDB::WriteCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned char>& vchCryptedSeed, int64_t nCreateTime)
+{
+    nWalletDBUpdateCounter++;
+    const uint256 h = pub.GetKeyHash();
+    if (!Write(std::make_pair(std::string("cpqkey"), h), std::make_pair(pub, std::make_pair(vchCryptedSeed, nCreateTime)), false))
+        return false;
+    Erase(std::make_pair(std::string("pqkey"), h));
+    return true;
+}
+
 bool CWalletDB::WriteCryptedKey(const CPubKey& vchPubKey,
     const std::vector<unsigned char>& vchCryptedSecret,
     const CKeyMetadata& keyMeta)
@@ -609,6 +626,32 @@ bool ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue, CW
                 return false;
             }
             wss.fIsEncrypted = true;
+        } else if (strType == "pqkey") {
+            uint256 h;
+            ssKey >> h;
+            std::pair<CPQPubKey, std::pair<std::vector<unsigned char>, int64_t> > v;
+            ssValue >> v;
+            CPQKey key;
+            const bool fOk = v.second.first.size() == PQ_KEY_SEED_SIZE && key.Set(v.first.alg, v.second.first.data()) &&
+                             key.GetPubKey() == v.first && key.GetKeyHash() == h;
+            memory_cleanse(v.second.first.data(), v.second.first.size());
+            if (!fOk || !pwallet->LoadPQKey(key, v.second.second)) {
+                strErr = "Error reading wallet database: post-quantum key corrupt";
+                return false;
+            }
+            wss.nKeys++;
+        } else if (strType == "cpqkey") {
+            uint256 h;
+            ssKey >> h;
+            std::pair<CPQPubKey, std::pair<std::vector<unsigned char>, int64_t> > v;
+            ssValue >> v;
+            if (!v.first.IsValid() || v.first.GetKeyHash() != h ||
+                    !pwallet->LoadCryptedPQKey(v.first, v.second.first, v.second.second)) {
+                strErr = "Error reading wallet database: LoadCryptedPQKey failed";
+                return false;
+            }
+            wss.nCKeys++;
+            wss.fIsEncrypted = true;
         } else if (strType == "keymeta") {
             CPubKey vchPubKey;
             ssKey >> vchPubKey;
@@ -713,7 +756,8 @@ static bool IsKeyType(std::string strType)
 {
     return (strType == "key" || strType == "wkey" ||
             strType == "mkey" || strType == "ckey" ||
-            strType == "sapzkey" || strType == "csapzkey");
+            strType == "sapzkey" || strType == "csapzkey" ||
+            strType == "pqkey" || strType == "cpqkey");
 }
 
 DBErrors CWalletDB::LoadWallet(CWallet* pwallet)

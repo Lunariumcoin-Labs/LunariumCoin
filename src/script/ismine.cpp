@@ -72,6 +72,15 @@ isminetype IsMine(const CKeyStore& keystore, const CScript& scriptPubKey)
         }
         break;
     }
+    case TX_PQ:
+        if (keystore.HavePQKey(uint256(vSolutions[1])))
+            return ISMINE_SPENDABLE;
+        break;
+    case TX_PQ_COLDSTAKE:
+        // Owner key: our coins. A staker-only key is not our balance (the staking code finds those).
+        if (keystore.HavePQKey(uint256(vSolutions[3])))
+            return ISMINE_SPENDABLE;
+        break;
     case TX_MULTISIG: {
         // Only consider transactions "mine" if we own ALL the
         // keys involved. multi-signature transactions that are

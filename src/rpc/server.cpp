@@ -350,6 +350,7 @@ static const CRPCCommand vRPCCommands[] =
         {"util", "logging", &logging, true },
         {"util", "validateaddress", &validateaddress, true }, /* uses wallet if enabled */
         {"util", "verifymessage", &verifymessage, true },
+        {"util", "verifymessagepq", &verifymessagepq, true },
         {"util", "estimatefee", &estimatefee, true },
         { "util","estimatesmartfee",       &estimatesmartfee,       true  },
 

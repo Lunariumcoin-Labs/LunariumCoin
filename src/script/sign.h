@@ -30,6 +30,9 @@ public:
 
     /** Create a singular (non-script) signature. */
     virtual bool CreateSig(std::vector<unsigned char>& vchSig, const CKeyID& keyid, const CScript& scriptCode, SigVersion sigversion) const =0;
+
+    /** v5.5: hybrid post-quantum input, the 4 pushes <sig_ecdsa> <pk_ecdsa> <sig_pq> <pk_pq>. */
+    virtual bool CreatePQSig(std::vector<std::vector<unsigned char> >& ret, const uint256& keyhash, const CScript& scriptCode) const { return false; }
 };
 
 /** A signature creator for transactions. */
@@ -44,6 +47,7 @@ public:
     TransactionSignatureCreator(const CKeyStore* keystoreIn, const CTransaction* txToIn, unsigned int nInIn, const CAmount& amountIn, int nHashTypeIn=SIGHASH_ALL);
     const BaseSignatureChecker& Checker() const { return checker; }
     bool CreateSig(std::vector<unsigned char>& vchSig, const CKeyID& keyid, const CScript& scriptCode, SigVersion sigversion) const;
+    bool CreatePQSig(std::vector<std::vector<unsigned char> >& ret, const uint256& keyhash, const CScript& scriptCode) const override;
 };
 
 class MutableTransactionSignatureCreator : public TransactionSignatureCreator {
@@ -59,6 +63,7 @@ public:
     DummySignatureCreator(const CKeyStore* keystoreIn) : BaseSignatureCreator(keystoreIn) {}
     const BaseSignatureChecker& Checker() const;
     bool CreateSig(std::vector<unsigned char>& vchSig, const CKeyID& keyid, const CScript& scriptCode, SigVersion sigversion) const;
+    bool CreatePQSig(std::vector<std::vector<unsigned char> >& ret, const uint256& keyhash, const CScript& scriptCode) const override;
 };
 
 struct SignatureData {

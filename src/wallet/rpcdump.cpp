@@ -9,6 +9,7 @@
 #include "init.h"
 #include "key_io.h"
 #include "main.h"
+#include "pqkey.h"
 #include "rpc/server.h"
 #include "script/script.h"
 #include "script/standard.h"
@@ -103,6 +104,22 @@ UniValue importprivkey(const JSONRPCRequest& request)
     const std::string strSecret = request.params[0].get_str();
     const std::string strLabel = (request.params.size() > 1 ? request.params[1].get_str() : "");
     const bool fRescan = (request.params.size() > 2 ? request.params[2].get_bool() : true);
+
+    {
+        // v5.5 post-quantum secret (xlnsec1..., from dumpprivkey of an xln1... address).
+        CPQKey pqkey;
+        if (DecodePQSecret(strSecret, pqkey)) {
+            LOCK2(cs_main, pwalletMain->cs_wallet);
+            EnsureWalletIsUnlocked();
+            pwalletMain->MarkDirty();
+            if (!pwalletMain->ImportPQKey(pqkey, strLabel, 1))
+                return NullUniValue; // already there
+            pwalletMain->nTimeFirstKey = 1;
+            if (fRescan)
+                pwalletMain->ScanForWalletTransactions(chainActive.Genesis(), true);
+            return NullUniValue;
+        }
+    }
 
     CKey key = DecodeSecret(strSecret);
     if (!key.IsValid()) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid private key encoding");
@@ -314,6 +331,22 @@ UniValue importwallet(const JSONRPCRequest& request)
         boost::split(vstr, line, boost::is_any_of(" "));
         if (vstr.size() < 2)
             continue;
+        {
+            CPQKey pqkey;
+            if (DecodePQSecret(vstr[0], pqkey)) {
+                const int64_t nTime = DecodeDumpTime(vstr[1]);
+                std::string strLabel;
+                for (unsigned int nStr = 2; nStr < vstr.size(); nStr++) {
+                    if (boost::algorithm::starts_with(vstr[nStr], "#"))
+                        break;
+                    if (boost::algorithm::starts_with(vstr[nStr], "label="))
+                        strLabel = DecodeDumpString(vstr[nStr].substr(6));
+                }
+                if (pwalletMain->ImportPQKey(pqkey, strLabel, nTime))
+                    nTimeBegin = std::min(nTimeBegin, nTime);
+                continue;
+            }
+        }
         CKey key = DecodeSecret(vstr[0]);
         if (!key.IsValid())
             continue;
@@ -398,9 +431,16 @@ UniValue dumpprivkey(const JSONRPCRequest& request)
     CTxDestination dest = DecodeDestination(strAddress);
     if (!IsValidDestination(dest))
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid LunariumCoin address");
-    CKeyID keyID = *boost::get<CKeyID>(&dest);
-    if (!keyID)
+    if (const CPQDestination* pq = boost::get<CPQDestination>(&dest)) {
+        CPQKey pqkey;
+        if (!pwalletMain->GetPQKey(pq->hash, pqkey))
+            throw JSONRPCError(RPC_WALLET_ERROR, "Private key for address " + strAddress + " is not known");
+        return EncodePQSecret(pqkey);
+    }
+    const CKeyID* pKeyID = boost::get<CKeyID>(&dest);
+    if (!pKeyID)
         throw JSONRPCError(RPC_TYPE_ERROR, "Address does not refer to a key");
+    const CKeyID keyID = *pKeyID;
     CKey vchSecret;
     if (!pwalletMain->GetKey(keyID, vchSecret))
         throw JSONRPCError(RPC_WALLET_ERROR, "Private key for address " + strAddress + " is not known");
@@ -526,6 +566,23 @@ UniValue dumpwallet(const JSONRPCRequest& request)
             }
             file << strprintf(" # addr=%s%s\n", strAddr, (metadata.HasKeyOrigin() ? " hdkeypath="+metadata.key_origin.pathToString() : ""));
         }
+    }
+
+    // v5.5 post-quantum keys (importwallet and importprivkey read these lines).
+    std::set<uint256> setPQ;
+    pwalletMain->GetPQKeyHashes(setPQ);
+    if (!setPQ.empty())
+        file << "\n# Post-quantum (xln1...) keys\n";
+    for (const uint256& h : setPQ) {
+        CPQKey pqkey;
+        if (!pwalletMain->GetPQKey(h, pqkey))
+            continue;
+        const CTxDestination pqdest = CPQDestination(pqkey.GetAlg(), h);
+        const auto itTime = pwalletMain->mapPQKeyCreateTime.find(h);
+        file << strprintf("%s %s ", EncodePQSecret(pqkey), EncodeDumpTime(itTime != pwalletMain->mapPQKeyCreateTime.end() ? itTime->second : 0));
+        const auto itBook = pwalletMain->mapAddressBook.find(pqdest);
+        file << strprintf("label=%s", EncodeDumpString(itBook != pwalletMain->mapAddressBook.end() ? itBook->second.name : ""));
+        file << strprintf(" # addr=%s\n", EncodeDestination(pqdest));
     }
     file << "\n";
     file << "# End of dump\n";

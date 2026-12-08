@@ -14,7 +14,9 @@
 #include "init.h"
 #include "key_io.h"
 #include "net.h"
+#include "pqkey.h"
 #include "rpc/server.h"
+#include "script/pq.h"
 #include "timedata.h"
 #include "util.h"
 #include "utilmoneystr.h"
@@ -467,6 +469,88 @@ UniValue getnewaddress(const JSONRPCRequest& request)
             HelpExampleCli("getnewaddress", "") + HelpExampleRpc("getnewaddress", ""));
 
     return EncodeDestination(GetNewAddressFromLabel(AddressBook::AddressBookPurpose::RECEIVE, request.params));
+}
+
+UniValue getnewpqaddress(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() > 2)
+        throw std::runtime_error(
+            "getnewpqaddress ( \"label\" \"type\" )\n"
+            "\nReturns a new post-quantum (v5.5) XLN address for receiving payments, xln1...\n"
+            "Coins sent to it are protected by a hybrid ECDSA + post-quantum signature.\n"
+            "The network accepts payments to these addresses only from the v5.5 upgrade height.\n" +
+            HelpRequiringPassphrase() + "\n"
+
+            "\nArguments:\n"
+            "1. \"label\"   (string, optional) Address book label.\n"
+            "2. \"type\"    (string, optional, default=\"standard\") \"standard\" (ML-DSA-44, small and fast)\n"
+            "               or \"vault\" (SLH-DSA-SHA2-128s: larger, slower signatures, hash-based, for long-term storage).\n"
+
+            "\nResult:\n"
+            "\"address\"    (string) The new xln1... address\n"
+
+            "\nExamples:\n" +
+            HelpExampleCli("getnewpqaddress", "") + HelpExampleCli("getnewpqaddress", "\"savings\" \"vault\"") +
+            HelpExampleRpc("getnewpqaddress", "\"savings\", \"vault\""));
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    std::string label;
+    if (request.params.size() > 0)
+        label = LabelFromValue(request.params[0]);
+    unsigned char alg = PQ_ALG_MLDSA44;
+    if (request.params.size() > 1) {
+        const std::string type = request.params[1].get_str();
+        if (type == "vault")
+            alg = PQ_ALG_SLHDSA128S;
+        else if (type != "standard")
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "type must be \"standard\" or \"vault\"");
+    }
+    EnsureWalletIsUnlocked();
+    CTxDestination dest;
+    PairResult r = pwalletMain->getNewPQAddress(dest, label, alg);
+    if (!r.result)
+        throw JSONRPCError(RPC_WALLET_ERROR, *r.status);
+    return EncodeDestination(dest);
+}
+
+UniValue signmessagepq(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 2)
+        throw std::runtime_error(
+            "signmessagepq \"address\" \"message\"\n"
+            "\nSign a message with the post-quantum (hybrid) key of an xln1... address." +
+            HelpRequiringPassphrase() + "\n"
+
+            "\nArguments:\n"
+            "1. \"address\"  (string, required) The xln1... address whose key signs.\n"
+            "2. \"message\"  (string, required) The message.\n"
+
+            "\nResult:\n"
+            "\"signature\"   (string) The signature in base 64 (several KB: it carries the public keys)\n"
+
+            "\nExamples:\n" +
+            HelpExampleCli("signmessagepq", "\"xln1p...\" \"my message\"") +
+            HelpExampleCli("verifymessagepq", "\"xln1p...\" \"signature\" \"my message\""));
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    EnsureWalletIsUnlocked();
+
+    const CTxDestination dest = DecodeDestination(request.params[0].get_str());
+    const CPQDestination* pq = boost::get<CPQDestination>(&dest);
+    if (!pq)
+        throw JSONRPCError(RPC_TYPE_ERROR, "Not a post-quantum (xln1...) address");
+    CPQKey key;
+    if (!pwalletMain->GetPQKey(pq->hash, key))
+        throw JSONRPCError(RPC_WALLET_ERROR, "Private key not available");
+
+    CHashWriter ss(SER_GETHASH, 0);
+    ss << strMessageMagic;
+    ss << request.params[1].get_str();
+
+    std::vector<unsigned char> blob;
+    if (!SignPQMessageHash(key, ss.GetHash(), blob))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Sign failed");
+    return EncodeBase64(blob.data(), blob.size());
 }
 
 UniValue getnewv2address(const JSONRPCRequest& request)
@@ -3290,6 +3374,8 @@ const CRPCCommand vWalletRPCCommands[] =
         { "wallet",             "upgradewallet",            &upgradewallet,            true  },
         { "wallet",             "sethdseed",                &sethdseed,                true  },
         { "wallet",             "getnewaddress",            &getnewaddress,            true  },
+        { "wallet",             "getnewpqaddress",          &getnewpqaddress,          true  },
+        { "wallet",             "signmessagepq",            &signmessagepq,            true  },
         { "hidden",             "getnewv2address",          &getnewv2address,          true  },
         { "wallet",             "getrawchangeaddress",      &getrawchangeaddress,      true  },
         { "wallet",             "getreceivedbyaddress",     &getreceivedbyaddress,     false },

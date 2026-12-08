@@ -63,14 +63,26 @@ public:
     friend bool operator<(const CNoDestination &a, const CNoDestination &b) { return true; }
 };
 
+/** v5.5: TX_PQ destination, OP_PQCHECK <alg> <keyhash>; shown as a Bech32m xln1... address. */
+class CPQDestination {
+public:
+    unsigned char alg{0};
+    uint256 hash;
+    CPQDestination() {}
+    CPQDestination(unsigned char algIn, const uint256& hashIn) : alg(algIn), hash(hashIn) {}
+    friend bool operator==(const CPQDestination& a, const CPQDestination& b) { return a.alg == b.alg && a.hash == b.hash; }
+    friend bool operator<(const CPQDestination& a, const CPQDestination& b) { return a.alg < b.alg || (a.alg == b.alg && a.hash < b.hash); }
+};
+
 /**
  * A txout script template with a specific destination. It is either:
  *  * CNoDestination: no destination set
  *  * CKeyID: TX_PUBKEYHASH destination
  *  * CScriptID: TX_SCRIPTHASH destination
+ *  * CPQDestination: TX_PQ destination (v5.5)
  *  A CTxDestination is the internal data type encoded in a XLN address
  */
-typedef boost::variant<CNoDestination, CKeyID, CScriptID> CTxDestination;
+typedef boost::variant<CNoDestination, CKeyID, CScriptID, CPQDestination> CTxDestination;
 
 /** Check whether a CTxDestination is a CNoDestination. */
 bool IsValidDestination(const CTxDestination& dest);

@@ -117,6 +117,10 @@ public:
     bool WriteCryptedKey(const CPubKey& vchPubKey, const std::vector<unsigned char>& vchCryptedSecret, const CKeyMetadata& keyMeta);
     bool WriteMasterKey(unsigned int nID, const CMasterKey& kMasterKey);
 
+    //! v5.5 post-quantum keys ("pqkey" plain seed, "cpqkey" encrypted seed), keyed by keyhash.
+    bool WritePQKey(const CPQPubKey& pub, const std::vector<unsigned char>& seed, int64_t nCreateTime);
+    bool WriteCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned char>& vchCryptedSeed, int64_t nCreateTime);
+
     bool WriteCScript(const uint160& hash, const CScript& redeemScript);
 
     bool WriteWatchOnly(const CScript& script);

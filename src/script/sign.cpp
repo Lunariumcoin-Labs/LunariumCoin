@@ -11,6 +11,7 @@
 #include "keystore.h"
 #include "policy/policy.h"
 #include "primitives/transaction.h"
+#include "script/pq.h"
 #include "script/standard.h"
 #include "uint256.h"
 #include "util.h"
@@ -36,6 +37,35 @@ bool TransactionSignatureCreator::CreateSig(std::vector<unsigned char>& vchSig, 
         return false;
     vchSig.push_back((unsigned char)nHashType);
     return true;
+}
+
+bool TransactionSignatureCreator::CreatePQSig(std::vector<valtype>& ret, const uint256& keyhash, const CScript& scriptCode) const
+{
+    CPQKey key;
+    if (!keystore->GetPQKey(keyhash, key))
+        return false;
+    uint256 hash;
+    try {
+        hash = SignatureHash(scriptCode, *txTo, nIn, nHashType, amount, SIGVERSION_BASE);
+    } catch (std::logic_error ex) {
+        return false;
+    }
+    PQScriptSig s;
+    if (!key.SignTx(hash, nHashType, s))
+        return false;
+    ret = {s.sigEcdsa, s.pkEcdsa, s.sigPQ, s.pkPQ};
+    return true;
+}
+
+/** Signs a TX_PQ / TX_PQ_COLDSTAKE output. For cold staking the owner key is tried first. */
+static bool SignPQ(const BaseSignatureCreator& creator, const CScript& scriptPubKey, txnouttype whichType,
+                   const std::vector<valtype>& vSolutions, std::vector<valtype>& ret)
+{
+    if (whichType == TX_PQ)
+        return creator.CreatePQSig(ret, uint256(vSolutions[1]), scriptPubKey);
+    if (creator.KeyStore().HavePQKey(uint256(vSolutions[3])))
+        return creator.CreatePQSig(ret, uint256(vSolutions[3]), scriptPubKey);
+    return creator.CreatePQSig(ret, uint256(vSolutions[1]), scriptPubKey);
 }
 
 static bool Sign1(const CKeyID& address, const BaseSignatureCreator& creator, const CScript& scriptCode, std::vector<valtype>& ret, SigVersion sigversion)
@@ -109,6 +139,12 @@ static bool SignStep(const BaseSignatureCreator& creator, const CScript& scriptP
         ret.push_back(valtype()); // workaround CHECKMULTISIG bug
         return (SignN(vSolutions, creator, scriptPubKey, ret, sigversion));
 
+    case TX_PQ:
+    case TX_PQ_COLDSTAKE:
+        return SignPQ(creator, scriptPubKey, whichTypeRet, vSolutions, ret);
+
+    default:
+        break;
     }
     LogPrintf("*** solver no case met \n");
     return false;
@@ -150,8 +186,8 @@ bool ProduceSignature(const BaseSignatureCreator& creator, const CScript& fromPu
 
     sigdata.scriptSig = PushAll(result);
 
-    // Test solution
-    return solved && VerifyScript(sigdata.scriptSig, fromPubKey, STANDARD_SCRIPT_VERIFY_FLAGS, creator.Checker(), serror);
+    // Test solution (SCRIPT_VERIFY_PQ only changes the rules of post-quantum outputs).
+    return solved && VerifyScript(sigdata.scriptSig, fromPubKey, STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_PQ, creator.Checker(), serror);
 }
 
 SignatureData DataFromTransaction(const CMutableTransaction& tx, unsigned int nIn)
@@ -318,6 +354,14 @@ SignatureData CombineSignatures(const CScript& scriptPubKey, const BaseSignature
     std::vector<std::vector<unsigned char> > vSolutions;
     Solver(scriptPubKey, txType, vSolutions);
 
+    if (txType == TX_PQ || txType == TX_PQ_COLDSTAKE) {
+        // One signer only: keep whichever side holds a complete post-quantum scriptSig.
+        PQScriptSig tmp;
+        if (ParsePQScriptSig(scriptSig1.scriptSig, tmp))
+            return scriptSig1;
+        return ParsePQScriptSig(scriptSig2.scriptSig, tmp) ? scriptSig2 : scriptSig1;
+    }
+
     return CombineSignatures(scriptPubKey, checker, txType, vSolutions, Stacks(scriptSig1), Stacks(scriptSig2), SIGVERSION_BASE).Output();
 }
 
@@ -329,6 +373,16 @@ public:
     DummySignatureChecker() {}
 
     bool CheckSig(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const
+    {
+        return true;
+    }
+
+    bool CheckPQSig(unsigned char alg, const std::vector<unsigned char>& sigPQ, const std::vector<unsigned char>& pkPQ, const CScript& scriptCode) const
+    {
+        return true;
+    }
+
+    bool CheckColdStakePQ(const CScript& script) const
     {
         return true;
     }
@@ -357,6 +411,20 @@ bool DummySignatureCreator::CreateSig(std::vector<unsigned char>& vchSig, const 
     return true;
 }
 
+bool DummySignatureCreator::CreatePQSig(std::vector<valtype>& ret, const uint256& keyhash, const CScript& scriptCode) const
+{
+    // Real public keys (they must match the keyhash) and signatures of the exact size, for fee estimation.
+    CPQPubKey pub;
+    if (!keystore->GetPQPubKey(keyhash, pub))
+        return false;
+    valtype sigEcdsa;
+    CreateSig(sigEcdsa, CKeyID(), scriptCode, SIGVERSION_BASE);
+    valtype sigPQ(PQSigSize(pub.alg), 0x01);
+    sigPQ.push_back(SIGHASH_ALL);
+    ret = {sigEcdsa, ToByteVector(pub.pkEcdsa), sigPQ, pub.pkPQ};
+    return true;
+}
+
 bool IsSolvable(const CKeyStore& store, const CScript& script)
 {
     // This check is to make sure that the script we created can actually be solved for and signed by us
@@ -366,7 +434,7 @@ bool IsSolvable(const CKeyStore& store, const CScript& script)
     SignatureData sigs;
     if (ProduceSignature(creator, script, sigs)) {
         // VerifyScript check is just defensive, and should never fail.
-        assert(VerifyScript(sigs.scriptSig, script, STANDARD_SCRIPT_VERIFY_FLAGS, creator.Checker()));
+        assert(VerifyScript(sigs.scriptSig, script, STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_PQ, creator.Checker()));
         return true;
     }
     return false;

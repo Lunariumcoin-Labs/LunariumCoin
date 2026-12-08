@@ -132,10 +132,69 @@ bool CCryptoKeyStore::SetCrypted()
     LOCK(cs_KeyStore);
     if (fUseCrypto)
         return true;
-    if (!mapKeys.empty())
+    if (!mapKeys.empty() || !mapPQSeeds.empty())
         return false;
     fUseCrypto = true;
     return true;
+}
+
+bool CCryptoKeyStore::AddPQKey(const CPQKey& key)
+{
+    LOCK(cs_KeyStore);
+    if (!IsCrypted())
+        return CBasicKeyStore::AddPQKey(key);
+    if (IsLocked() || !key.IsValid())
+        return false;
+    std::vector<unsigned char> vchCrypted;
+    const CKeyingMaterial vchSecret(key.GetSeed().begin(), key.GetSeed().end());
+    if (!EncryptSecret(vMasterKey, vchSecret, key.GetKeyHash(), vchCrypted))
+        return false;
+    return AddCryptedPQKey(key.GetPubKey(), vchCrypted);
+}
+
+bool CCryptoKeyStore::AddCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned char>& vchCryptedSeed)
+{
+    LOCK(cs_KeyStore);
+    if (!SetCrypted())
+        return false;
+    const uint256 h = pub.GetKeyHash();
+    mapPQPubKeys[h] = pub;
+    mapCryptedPQSeeds[h] = vchCryptedSeed;
+    return true;
+}
+
+bool CCryptoKeyStore::GetPQKey(const uint256& keyhash, CPQKey& keyOut) const
+{
+    LOCK(cs_KeyStore);
+    if (!IsCrypted())
+        return CBasicKeyStore::GetPQKey(keyhash, keyOut);
+    if (IsLocked())
+        return false;
+    const auto itPub = mapPQPubKeys.find(keyhash);
+    const auto it = mapCryptedPQSeeds.find(keyhash);
+    if (itPub == mapPQPubKeys.end() || it == mapCryptedPQSeeds.end())
+        return false;
+    CKeyingMaterial vchSeed;
+    if (!DecryptSecret(vMasterKey, it->second, keyhash, vchSeed) || vchSeed.size() != PQ_KEY_SEED_SIZE)
+        return false;
+    if (!keyOut.Set(itPub->second.alg, vchSeed.data()))
+        return false;
+    return keyOut.GetPubKey() == itPub->second;
+}
+
+bool CCryptoKeyStore::CheckPQDecryption(const CKeyingMaterial& vMasterKeyIn) const
+{
+    LOCK(cs_KeyStore);
+    if (mapCryptedPQSeeds.empty())
+        return true;
+    const auto& first = *mapCryptedPQSeeds.begin();
+    const auto itPub = mapPQPubKeys.find(first.first);
+    CKeyingMaterial vchSeed;
+    if (itPub == mapPQPubKeys.end() || !DecryptSecret(vMasterKeyIn, first.second, first.first, vchSeed) ||
+            vchSeed.size() != PQ_KEY_SEED_SIZE)
+        return false;
+    CPQKey key;
+    return key.Set(itPub->second.alg, vchSeed.data()) && key.GetPubKey() == itPub->second;
 }
 
 bool CCryptoKeyStore::AddKeyPubKey(const CKey& key, const CPubKey& pubkey)
@@ -233,6 +292,21 @@ bool CCryptoKeyStore::EncryptKeys(CKeyingMaterial& vMasterKeyIn)
                 return false;
         }
         mapKeys.clear();
+
+        // v5.5 post-quantum seeds.
+        std::map<uint256, CPQSeed> seeds;
+        seeds.swap(mapPQSeeds);
+        for (const auto& it : seeds) {
+            const auto itPub = mapPQPubKeys.find(it.first);
+            if (itPub == mapPQPubKeys.end())
+                return false;
+            std::vector<unsigned char> vchCrypted;
+            const CKeyingMaterial vchSecret(it.second.begin(), it.second.end());
+            if (!EncryptSecret(vMasterKeyIn, vchSecret, it.first, vchCrypted))
+                return false;
+            if (!AddCryptedPQKey(itPub->second, vchCrypted))
+                return false;
+        }
     }
     return true;
 }

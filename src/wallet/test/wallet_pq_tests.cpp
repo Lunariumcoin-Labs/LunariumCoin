@@ -1,0 +1,254 @@
+// Copyright (c) 2026 The LUNARIUMCOIN Core Developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+// v5.5 wallet support for post-quantum (xln1...) addresses.
+
+#include "wallet/test/wallet_test_fixture.h"
+
+#include "base58.h"
+#include "bech32.h"
+#include "policy/policy.h"
+#include "pqkey.h"
+#include "pubkey.h"
+#include "script/ismine.h"
+#include "script/pq.h"
+#include "script/sign.h"
+#include "script/standard.h"
+#include "utilstrencodings.h"
+#include "wallet/wallet.h"
+
+#include <boost/test/unit_test.hpp>
+
+namespace {
+
+struct WalletPQSetup : public WalletTestingSetup {
+    ECCVerifyHandle verifyHandle;
+};
+
+std::vector<unsigned char> Seed(unsigned char b)
+{
+    return std::vector<unsigned char>(PQ_KEY_SEED_SIZE, b);
+}
+
+/** A transaction spending output 0 of a funding tx paying scriptPubKey. */
+CMutableTransaction Spend(const uint256& prevHash, const CAmount& value)
+{
+    CMutableTransaction mtx;
+    mtx.vin.resize(1);
+    mtx.vin[0].prevout = COutPoint(prevHash, 0);
+    mtx.vout.resize(1);
+    mtx.vout[0].nValue = value - 1 * COIN;
+    mtx.vout[0].scriptPubKey = CScript() << OP_TRUE;
+    return mtx;
+}
+
+} // namespace
+
+BOOST_FIXTURE_TEST_SUITE(wallet_pq_tests, WalletPQSetup)
+
+BOOST_AUTO_TEST_CASE(bech32m_bip350_vectors)
+{
+    // BIP 350 valid Bech32m strings.
+    static const std::string VALID[] = {
+        "A1LQFN3A",
+        "a1lqfn3a",
+        "abcdef1l7aum6echk45nj3s0wdvt2fg8x9yrzpqzd3ryx",
+        "split1checkupstagehandshakeupstreamerranterredcaperredlc445v",
+        "?1v759aa",
+    };
+    for (const std::string& s : VALID) {
+        const auto dec = bech32::DecodeM(s);
+        BOOST_CHECK_MESSAGE(!dec.first.empty(), s);
+        BOOST_CHECK(bech32::Decode(s).first.empty()); // not valid as plain Bech32
+        std::string lower = s;
+        for (char& c : lower) c = (c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c;
+        BOOST_CHECK_EQUAL(bech32::EncodeM(dec.first, dec.second), lower);
+    }
+    // A plain Bech32 string is not valid Bech32m.
+    BOOST_CHECK(bech32::DecodeM("a12uel5l").first.empty());
+}
+
+BOOST_AUTO_TEST_CASE(pq_key_derivation_and_secret)
+{
+    const std::vector<unsigned char> s = Seed(0x42);
+    CPQKey a, b;
+    BOOST_REQUIRE(a.Set(PQ_ALG_MLDSA44, s.data()));
+    BOOST_REQUIRE(b.Set(PQ_ALG_MLDSA44, s.data()));
+    BOOST_CHECK(a.GetPubKey() == b.GetPubKey());           // deterministic
+    BOOST_CHECK_EQUAL(a.GetPubKey().pkPQ.size(), PQPubKeySize(PQ_ALG_MLDSA44));
+    BOOST_CHECK(a.GetPubKey().pkEcdsa.IsCompressed());
+
+    CPQKey v;
+    BOOST_REQUIRE(v.Set(PQ_ALG_SLHDSA128S, s.data()));
+    BOOST_CHECK(v.GetKeyHash() != a.GetKeyHash());          // alg is part of the derivation and hash
+    BOOST_CHECK(!(v.GetPubKey().pkEcdsa == a.GetPubKey().pkEcdsa));
+
+    // Secret text round trip; a typo is caught by the checksum.
+    const std::string secret = EncodePQSecret(a);
+    BOOST_CHECK(secret.compare(0, 7, "xlnsec1") == 0);
+    CPQKey c;
+    BOOST_REQUIRE(DecodePQSecret(secret, c));
+    BOOST_CHECK(c.GetPubKey() == a.GetPubKey());
+    std::string typo = secret;
+    typo[10] = (typo[10] == 'q') ? 'p' : 'q';
+    BOOST_CHECK(!DecodePQSecret(typo, c));
+    BOOST_CHECK(!DecodePQSecret("xlnsec1", c));
+}
+
+BOOST_AUTO_TEST_CASE(pq_address_text)
+{
+    CPQKey k;
+    BOOST_REQUIRE(k.Set(PQ_ALG_MLDSA44, Seed(7).data()));
+    const CTxDestination dest = CPQDestination(PQ_ALG_MLDSA44, k.GetKeyHash());
+    const std::string addr = EncodeDestination(dest);
+    BOOST_CHECK(addr.compare(0, 5, "xln1p") == 0); // alg 1 is the Bech32 character 'p'
+    BOOST_CHECK_EQUAL(addr.size(), 63U);
+    BOOST_CHECK(DecodeDestination(addr) == dest);
+
+    // Upper case is accepted, mixed case and typos are not.
+    std::string upper = addr;
+    for (char& c : upper) c = (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c;
+    BOOST_CHECK(DecodeDestination(upper) == dest);
+    std::string mixed = addr;
+    mixed[0] = 'X';
+    BOOST_CHECK(!IsValidDestination(DecodeDestination(mixed)));
+    std::string typo = addr;
+    typo[20] = (typo[20] == 'q') ? 'p' : 'q';
+    BOOST_CHECK(!IsValidDestination(DecodeDestination(typo)));
+
+    // Vault address: alg 2 = 'z'. Unknown algorithms are not addresses.
+    const CTxDestination vault = CPQDestination(PQ_ALG_SLHDSA128S, k.GetKeyHash());
+    BOOST_CHECK(EncodeDestination(vault).compare(0, 5, "xln1z") == 0);
+    BOOST_CHECK(!IsValidDestination(DecodeDestination(EncodePQData("xln", 3, k.GetKeyHash().begin(), 32))));
+    // Wrong prefix (testnet) is not a mainnet address.
+    BOOST_CHECK(!IsValidDestination(DecodeDestination(EncodePQData("txln", 1, k.GetKeyHash().begin(), 32))));
+
+    // Script <-> destination.
+    const CScript script = GetScriptForDestination(dest);
+    BOOST_CHECK(script == GetScriptForPQ(PQ_ALG_MLDSA44, k.GetKeyHash()));
+    CTxDestination back;
+    BOOST_REQUIRE(ExtractDestination(script, back));
+    BOOST_CHECK(back == dest);
+
+    // Legacy addresses still decode as before.
+    const CTxDestination legacy = CKeyID(uint160(std::vector<unsigned char>(20, 0x11)));
+    BOOST_CHECK(DecodeDestination(EncodeDestination(legacy)) == legacy);
+}
+
+BOOST_AUTO_TEST_CASE(pq_wallet_receive_sign_spend)
+{
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+
+    for (const unsigned char alg : {PQ_ALG_MLDSA44, PQ_ALG_SLHDSA128S}) {
+        CTxDestination dest;
+        BOOST_REQUIRE(pwalletMain->getNewPQAddress(dest, "pq", alg).result);
+        const CPQDestination* pq = boost::get<CPQDestination>(&dest);
+        BOOST_REQUIRE(pq);
+        BOOST_CHECK_EQUAL(pq->alg, alg);
+        BOOST_CHECK(pwalletMain->HavePQKey(pq->hash));
+        BOOST_CHECK(pwalletMain->mapAddressBook.count(dest));
+
+        const CScript spk = GetScriptForDestination(dest);
+        BOOST_CHECK_EQUAL(IsMine(*pwalletMain, spk), ISMINE_SPENDABLE);
+
+        // Hybrid signature made by the wallet verifies under the v5.5 rule.
+        const CAmount value = 10 * COIN;
+        CMutableTransaction mtx = Spend(uint256S("0x99"), value);
+        BOOST_REQUIRE(SignSignature(*pwalletMain, spk, mtx, 0, value, SIGHASH_ALL));
+        const CTransaction tx(mtx);
+        ScriptError err;
+        BOOST_CHECK(VerifyScript(mtx.vin[0].scriptSig, spk, STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_PQ,
+                                 TransactionSignatureChecker(&tx, 0, value), &err));
+        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_OK);
+
+        // Fee estimation: the dummy scriptSig has exactly the size of the real one.
+        SignatureData dummy;
+        BOOST_REQUIRE(ProduceSignature(DummySignatureCreator(pwalletMain), spk, dummy));
+        BOOST_CHECK_EQUAL(dummy.scriptSig.size(), mtx.vin[0].scriptSig.size());
+
+        // Message signing.
+        const uint256 msg = uint256S("0xabcdef0123456789");
+        CPQKey key;
+        BOOST_REQUIRE(pwalletMain->GetPQKey(pq->hash, key));
+        std::vector<unsigned char> blob;
+        BOOST_REQUIRE(SignPQMessageHash(key, msg, blob));
+        BOOST_CHECK(VerifyPQMessageHash(alg, pq->hash, msg, blob));
+        BOOST_CHECK(!VerifyPQMessageHash(alg, pq->hash, uint256S("0xabcdef0123456788"), blob));
+        BOOST_CHECK(!VerifyPQMessageHash(alg, uint256S("0x1234"), msg, blob));
+    }
+
+    // Someone else's post-quantum address is not ours.
+    CPQKey other;
+    BOOST_REQUIRE(other.Set(PQ_ALG_MLDSA44, Seed(0x77).data()));
+    BOOST_CHECK_EQUAL(IsMine(*pwalletMain, other.GetPubKey().GetScript()), ISMINE_NO);
+}
+
+BOOST_AUTO_TEST_CASE(pq_coldstake_owner_and_staker)
+{
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    CPQKey owner, staker;
+    BOOST_REQUIRE(owner.Set(PQ_ALG_SLHDSA128S, Seed(0x51).data()));
+    BOOST_REQUIRE(staker.Set(PQ_ALG_MLDSA44, Seed(0x52).data()));
+    PQColdStakeKeys k;
+    k.algStaker = PQ_ALG_MLDSA44;
+    k.hashStaker = staker.GetKeyHash();
+    k.algOwner = PQ_ALG_SLHDSA128S;
+    k.hashOwner = owner.GetKeyHash();
+    const CScript cold = GetScriptForPQColdStake(k);
+
+    BOOST_CHECK_EQUAL(IsMine(*pwalletMain, cold), ISMINE_NO);
+    BOOST_REQUIRE(pwalletMain->AddPQKey(staker));
+    BOOST_CHECK_EQUAL(IsMine(*pwalletMain, cold), ISMINE_NO); // the staker's wallet does not own the coins
+    BOOST_REQUIRE(pwalletMain->AddPQKey(owner));
+    BOOST_CHECK_EQUAL(IsMine(*pwalletMain, cold), ISMINE_SPENDABLE);
+
+    // With both keys the owner key signs, so an ordinary payment is valid.
+    const CAmount value = 5 * COIN;
+    CMutableTransaction mtx = Spend(uint256S("0x98"), value);
+    BOOST_REQUIRE(SignSignature(*pwalletMain, cold, mtx, 0, value, SIGHASH_ALL));
+    PQScriptSig parsed;
+    BOOST_REQUIRE(ParsePQScriptSig(mtx.vin[0].scriptSig, parsed));
+    BOOST_CHECK(parsed.pkPQ == owner.GetPubKey().pkPQ);
+
+    CTxDestination ownerDest;
+    BOOST_REQUIRE(ExtractDestination(cold, ownerDest));
+    BOOST_CHECK(ownerDest == CTxDestination(CPQDestination(PQ_ALG_SLHDSA128S, owner.GetKeyHash())));
+}
+
+BOOST_AUTO_TEST_CASE(pq_keys_encrypted_wallet)
+{
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    CTxDestination before;
+    BOOST_REQUIRE(pwalletMain->getNewPQAddress(before, "before", PQ_ALG_MLDSA44).result);
+    const uint256 hBefore = boost::get<CPQDestination>(before).hash;
+    CPQKey kBefore;
+    BOOST_REQUIRE(pwalletMain->GetPQKey(hBefore, kBefore));
+
+    const SecureString pass("correct horse");
+    BOOST_REQUIRE(pwalletMain->EncryptWallet(pass));
+    BOOST_CHECK(pwalletMain->IsCrypted());
+    BOOST_CHECK(pwalletMain->IsLocked());
+
+    // Locked: the address is still ours, the secret is not readable, no new address.
+    BOOST_CHECK(pwalletMain->HavePQKey(hBefore));
+    BOOST_CHECK_EQUAL(IsMine(*pwalletMain, GetScriptForDestination(before)), ISMINE_SPENDABLE);
+    CPQKey k;
+    BOOST_CHECK(!pwalletMain->GetPQKey(hBefore, k));
+    CTxDestination d;
+    BOOST_CHECK(!pwalletMain->getNewPQAddress(d, "locked", PQ_ALG_MLDSA44).result);
+
+    BOOST_CHECK(!pwalletMain->Unlock(SecureString("wrong")));
+    BOOST_REQUIRE(pwalletMain->Unlock(pass));
+    BOOST_REQUIRE(pwalletMain->GetPQKey(hBefore, k));
+    BOOST_CHECK(k.GetPubKey() == kBefore.GetPubKey());       // the key encrypted on EncryptWallet
+    BOOST_CHECK(EncodePQSecret(k) == EncodePQSecret(kBefore));
+
+    CTxDestination after;
+    BOOST_REQUIRE(pwalletMain->getNewPQAddress(after, "after", PQ_ALG_SLHDSA128S).result);
+    BOOST_REQUIRE(pwalletMain->GetPQKey(boost::get<CPQDestination>(after).hash, k));
+    BOOST_REQUIRE(pwalletMain->Lock());
+    BOOST_CHECK(!pwalletMain->GetPQKey(boost::get<CPQDestination>(after).hash, k));
+}
+
+BOOST_AUTO_TEST_SUITE_END()

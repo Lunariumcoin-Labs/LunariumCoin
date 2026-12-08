@@ -276,6 +276,7 @@ extern UniValue spork(const JSONRPCRequest& request);
 extern UniValue validateaddress(const JSONRPCRequest& request);
 extern UniValue createmultisig(const JSONRPCRequest& request);
 extern UniValue verifymessage(const JSONRPCRequest& request);
+extern UniValue verifymessagepq(const JSONRPCRequest& request);
 extern UniValue setmocktime(const JSONRPCRequest& request);
 extern UniValue getstakingstatus(const JSONRPCRequest& request);
 

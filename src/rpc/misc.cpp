@@ -14,7 +14,9 @@
 #include "masternode-sync.h"
 #include "net.h"
 #include "netbase.h"
+#include "pqkey.h"
 #include "rpc/server.h"
+#include "script/pq.h"
 #include "spork.h"
 #include "timedata.h"
 #include "util.h"
@@ -257,6 +259,15 @@ public:
         obj.push_back(Pair("addresses", a));
         if (whichType == TX_MULTISIG)
             obj.push_back(Pair("sigsrequired", nRequired));
+        return obj;
+    }
+
+    UniValue operator()(const CPQDestination &dest) const {
+        UniValue obj(UniValue::VOBJ);
+        obj.push_back(Pair("isscript", false));
+        obj.push_back(Pair("ispostquantum", true));
+        obj.push_back(Pair("pqalgorithm", dest.alg == PQ_ALG_MLDSA44 ? "ML-DSA-44" : "SLH-DSA-SHA2-128s"));
+        obj.push_back(Pair("keyhash", dest.hash.GetHex()));
         return obj;
     }
 };
@@ -568,6 +579,40 @@ UniValue verifymessage(const JSONRPCRequest& request)
         return false;
 
     return (pubkey.GetID() == *keyID);
+}
+
+UniValue verifymessagepq(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 3)
+        throw std::runtime_error(
+            "verifymessagepq \"address\" \"signature\" \"message\"\n"
+            "\nVerify a message signed with signmessagepq by a post-quantum (xln1...) address.\n"
+
+            "\nArguments:\n"
+            "1. \"address\"    (string, required) The xln1... address.\n"
+            "2. \"signature\"  (string, required) The base 64 signature from signmessagepq.\n"
+            "3. \"message\"    (string, required) The message that was signed.\n"
+
+            "\nResult:\n"
+            "true|false   (boolean) If both the ECDSA and the post-quantum signatures are valid for this address.\n"
+
+            "\nExamples:\n" +
+            HelpExampleCli("verifymessagepq", "\"xln1p...\" \"signature\" \"my message\""));
+
+    const CTxDestination dest = DecodeDestination(request.params[0].get_str());
+    const CPQDestination* pq = boost::get<CPQDestination>(&dest);
+    if (!pq)
+        throw JSONRPCError(RPC_TYPE_ERROR, "Not a post-quantum (xln1...) address");
+
+    bool fInvalid = false;
+    const std::vector<unsigned char> blob = DecodeBase64(request.params[1].get_str().c_str(), &fInvalid);
+    if (fInvalid)
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Malformed base64 encoding");
+
+    CHashWriter ss(SER_GETHASH, 0);
+    ss << strMessageMagic;
+    ss << request.params[2].get_str();
+    return VerifyPQMessageHash(pq->alg, pq->hash, ss.GetHash(), blob);
 }
 
 UniValue setmocktime(const JSONRPCRequest& request)

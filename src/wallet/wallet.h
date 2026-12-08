@@ -405,6 +405,19 @@ public:
     bool AddCryptedKey(const CPubKey& vchPubKey, const std::vector<unsigned char>& vchCryptedSecret);
     //! Adds an encrypted key to the store, without saving it to disk (used by LoadWallet)
     bool LoadCryptedKey(const CPubKey& vchPubKey, const std::vector<unsigned char>& vchCryptedSecret);
+
+    //! v5.5 post-quantum keys: creation time by keyhash (wallet birthday for rescans).
+    std::map<uint256, int64_t> mapPQKeyCreateTime;
+    //! Adds a post-quantum key to the store, and saves it to disk (encrypted when the wallet is).
+    bool AddPQKey(const CPQKey& key) override;
+    bool AddCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned char>& vchCryptedSeed) override;
+    //! Used by LoadWallet: add without saving.
+    bool LoadPQKey(const CPQKey& key, int64_t nCreateTime);
+    bool LoadCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned char>& vchCryptedSeed, int64_t nCreateTime);
+    //! New post-quantum address (PQ_ALG_MLDSA44 standard, PQ_ALG_SLHDSA128S vault), added to the address book.
+    PairResult getNewPQAddress(CTxDestination& ret, const std::string& label, unsigned char alg);
+    //! Imports a post-quantum key (from its exported secret); false if it was already there.
+    bool ImportPQKey(const CPQKey& key, const std::string& label, int64_t nCreateTime);
     bool AddCScript(const CScript& redeemScript);
     bool LoadCScript(const CScript& redeemScript);
 

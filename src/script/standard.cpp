@@ -221,6 +221,15 @@ bool ExtractDestination(const CScript& scriptPubKey, CTxDestination& addressRet)
     } else if (whichType == TX_SCRIPTHASH) {
         addressRet = CScriptID(uint160(vSolutions[0]));
         return true;
+
+    } else if (whichType == TX_PQ) {
+        addressRet = CPQDestination(vSolutions[0][0], uint256(vSolutions[1]));
+        return true;
+
+    } else if (whichType == TX_PQ_COLDSTAKE) {
+        // The owner is the address the coins belong to.
+        addressRet = CPQDestination(vSolutions[2][0], uint256(vSolutions[3]));
+        return true;
     }
     // Multisig txns have more than one address...
     return false;
@@ -253,6 +262,13 @@ bool ExtractDestinations(const CScript& scriptPubKey, txnouttype& typeRet, std::
 
         if (addressRet.empty())
             return false;
+
+    } else if (typeRet == TX_PQ_COLDSTAKE)
+    {
+        // Staker first, then owner; either key may sign (the staker only in a coinstake).
+        nRequiredRet = 1;
+        addressRet.push_back(CPQDestination(vSolutions[0][0], uint256(vSolutions[1])));
+        addressRet.push_back(CPQDestination(vSolutions[2][0], uint256(vSolutions[3])));
 
     } else
     {
@@ -289,6 +305,11 @@ public:
     bool operator()(const CScriptID &scriptID) const {
         script->clear();
         *script << OP_HASH160 << ToByteVector(scriptID) << OP_EQUAL;
+        return true;
+    }
+
+    bool operator()(const CPQDestination &dest) const {
+        *script = GetScriptForPQ(dest.alg, dest.hash);
         return true;
     }
 };

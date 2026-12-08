@@ -13,6 +13,9 @@
 #include <boost/variant/apply_visitor.hpp>
 #include <boost/variant/static_visitor.hpp>
 
+#include "pqkey.h"
+#include "script/pq.h"
+
 #include <algorithm>
 #include <assert.h>
 #include <sstream>
@@ -276,6 +279,11 @@ public:
         return EncodeBase58Check(data);
     }
 
+    std::string operator()(const CPQDestination& id) const
+    {
+        return EncodePQData(m_params.PQAddressHRP(), id.alg, id.hash.begin(), id.hash.size());
+    }
+
     std::string operator()(const CNoDestination& no) const { return ""; }
 };
 
@@ -283,6 +291,13 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
 {
     std::vector<unsigned char> data;
     uint160 hash;
+    {
+        // v5.5 post-quantum address: Bech32m "xln1" + alg + 32-byte keyhash.
+        unsigned char alg;
+        std::vector<unsigned char> pqdata;
+        if (DecodePQData(str, params.PQAddressHRP(), alg, pqdata, 32) && IsKnownPQAlgorithm(alg))
+            return CPQDestination(alg, uint256(pqdata));
+    }
     if (DecodeBase58Check(str, data)) {
         // base58-encoded XLN addresses (legacy and optional V2 prefix, e.g. X… vs L… on mainnet).
         const std::vector<unsigned char>& pubkey_prefix = params.Base58Prefix(CChainParams::PUBKEY_ADDRESS);
@@ -335,6 +350,11 @@ public:
         std::vector<unsigned char> data = m_params.Base58PrefixV2(CChainParams::SCRIPT_ADDRESS);
         data.insert(data.end(), id.begin(), id.end());
         return EncodeBase58Check(data);
+    }
+
+    std::string operator()(const CPQDestination& id) const
+    {
+        return EncodePQData(m_params.PQAddressHRP(), id.alg, id.hash.begin(), id.hash.size());
     }
 
     std::string operator()(const CNoDestination& no) const { return ""; }

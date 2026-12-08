@@ -9,6 +9,7 @@
 #define BITCOIN_KEYSTORE_H
 
 #include "key.h"
+#include "pqkey.h"
 #include "pubkey.h"
 #include "sync.h"
 
@@ -46,6 +47,13 @@ public:
     virtual bool RemoveWatchOnly(const CScript& dest) = 0;
     virtual bool HaveWatchOnly(const CScript& dest) const = 0;
     virtual bool HaveWatchOnly() const = 0;
+
+    //! v5.5 post-quantum keys, looked up by keyhash (see pqkey.h).
+    virtual bool AddPQKey(const CPQKey& key) { return false; }
+    virtual bool HavePQKey(const uint256& keyhash) const { return false; }
+    virtual bool GetPQKey(const uint256& keyhash, CPQKey& keyOut) const { return false; }
+    virtual bool GetPQPubKey(const uint256& keyhash, CPQPubKey& pubOut) const { return false; }
+    virtual void GetPQKeyHashes(std::set<uint256>& setOut) const { setOut.clear(); }
 };
 
 typedef std::map<CKeyID, CKey> KeyMap;
@@ -61,6 +69,10 @@ protected:
     WatchKeyMap mapWatchKeys;
     ScriptMap mapScripts;
     WatchOnlySet setWatchOnly;
+    //! v5.5: public halves of every post-quantum key we hold (plain or encrypted secret).
+    std::map<uint256, CPQPubKey> mapPQPubKeys;
+    //! v5.5: plain post-quantum seeds (unencrypted wallet only).
+    std::map<uint256, CPQSeed> mapPQSeeds;
 
 public:
 
@@ -78,6 +90,12 @@ public:
     virtual bool RemoveWatchOnly(const CScript& dest);
     virtual bool HaveWatchOnly(const CScript& dest) const;
     virtual bool HaveWatchOnly() const;
+
+    bool AddPQKey(const CPQKey& key) override;
+    bool HavePQKey(const uint256& keyhash) const override;
+    bool GetPQKey(const uint256& keyhash, CPQKey& keyOut) const override;
+    bool GetPQPubKey(const uint256& keyhash, CPQPubKey& pubOut) const override;
+    void GetPQKeyHashes(std::set<uint256>& setOut) const override;
 };
 
 typedef std::vector<unsigned char, secure_allocator<unsigned char> > CKeyingMaterial;
