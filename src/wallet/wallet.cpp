@@ -2553,8 +2553,10 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend,
                 // Embed the constructed transaction data in wtxNew.
                 *static_cast<CTransaction*>(&wtxNew) = CTransaction(txNew);
 
-                // Limit size
-                if (nBytes >= MAX_STANDARD_TX_SIZE) {
+                // Limit size (the relay limit: larger from v5.5, where each post-quantum input is ~3.9 KB)
+                const unsigned int nMaxTxSize = Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ) ?
+                        MAX_STANDARD_TX_SIZE_V55 : MAX_STANDARD_TX_SIZE;
+                if (nBytes >= nMaxTxSize) {
                     strFailReason = _("Transaction too large");
                     return false;
                 }
