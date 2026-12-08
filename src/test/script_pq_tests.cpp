@@ -4,6 +4,7 @@
 
 #include "crypto/pq/pqsig.h"
 #include "key.h"
+#include "pubkey.h"
 #include "policy/policy.h"
 #include "primitives/transaction.h"
 #include "script/interpreter.h"
@@ -14,7 +15,12 @@
 
 #include <boost/test/unit_test.hpp>
 
-BOOST_FIXTURE_TEST_SUITE(script_pq_tests, BasicTestingSetup)
+/** BasicTestingSetup does not create the secp256k1 verification context. */
+struct PQScriptTestingSetup : public BasicTestingSetup {
+    ECCVerifyHandle verifyHandle;
+};
+
+BOOST_FIXTURE_TEST_SUITE(script_pq_tests, PQScriptTestingSetup)
 
 namespace {
 
