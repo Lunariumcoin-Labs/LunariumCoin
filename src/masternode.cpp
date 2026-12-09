@@ -75,6 +75,19 @@ bool MasternodeV55StrictActive()
     return Params().GetConsensus().NetworkUpgradeActive(chainActive.Height() + 1, Consensus::UPGRADE_V55_PQ_STRICT);
 }
 
+// The collateral checks below build a probe transaction that spends the collateral and run it
+// through AcceptableInputs. It is never relayed; it only proves the input is unspent and spendable.
+// From v5.5 no output may pay a legacy script (CheckLegacyAddressRules), so the probe must pay a
+// post-quantum script, or every probe fails and all masternodes drop out at the activation height.
+static CScript CollateralProbeScript(const CPubKey& pubKeyCollateral)
+{
+    if (MasternodeV55Active())
+        return GetScriptForPQ(PQ_ALG_MLDSA44, Hash(pubKeyCollateral.begin(), pubKeyCollateral.end()));
+    CScript script;
+    script << ToByteVector(pubKeyCollateral) << OP_CHECKSIG;
+    return script;
+}
+
 bool CheckOperatorSignature(const CSignedMessage& msg, const CMasternode& mn)
 {
     if (!mn.vchPubKeyMasternodePQ.empty())
@@ -296,9 +309,7 @@ void CMasternode::Check(bool forceCheck)
         lastTimeCollateralChecked = lastTimeChecked;
         CValidationState state;
         CMutableTransaction tx = CMutableTransaction();
-        CScript dummyScript;
-        dummyScript << ToByteVector(pubKeyCollateralAddress) << OP_CHECKSIG;
-        CTxOut vout = CTxOut((CMasternode::GetMinMasternodeCollateral() - 0.01 * COIN), dummyScript);
+        CTxOut vout = CTxOut((CMasternode::GetMinMasternodeCollateral() - 0.01 * COIN), CollateralProbeScript(pubKeyCollateralAddress));
         tx.vin.push_back(vin);
         tx.vout.push_back(vout);
         {
@@ -869,9 +880,7 @@ bool CMasternodeBroadcast::CheckInputsAndAdd(int& nDoS)
 
     CValidationState state;
     CMutableTransaction tx = CMutableTransaction();
-    CScript dummyScript;
-    dummyScript << ToByteVector(pubKeyCollateralAddress) << OP_CHECKSIG;
-    CTxOut vout = CTxOut((CMasternode::GetMinMasternodeCollateral() - 0.01 * COIN), dummyScript);
+    CTxOut vout = CTxOut((CMasternode::GetMinMasternodeCollateral() - 0.01 * COIN), CollateralProbeScript(pubKeyCollateralAddress));
     tx.vin.push_back(vin);
     tx.vout.push_back(vout);
 
