@@ -4,8 +4,10 @@ $(package)_version=2.1.12-stable
 $(package)_download_path=https://github.com/MasterStakeCore/depends/raw/main/
 $(package)_file_name=libevent-$($(package)_version).tar.gz
 $(package)_sha256_hash=92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb
+$(package)_patches=fix_gmtime64_32bit.patch
 
 define $(package)_preprocess_cmds
+  patch -p1 < $($(package)_patch_dir)/fix_gmtime64_32bit.patch && \
   ./autogen.sh
 endef
 

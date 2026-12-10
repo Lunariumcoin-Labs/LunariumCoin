@@ -1,0 +1,12 @@
+--- a/evutil_time.c
++++ b/evutil_time.c
+@@ -202,7 +202,8 @@
+ 		/** detect _gmtime64()/_gmtime64_s() */
+ #elif defined(EVENT__HAVE__GMTIME64_S)
+ 		errno_t err;
+-		err = _gmtime64_s(&sys, &t);
++		__time64_t t64 = (__time64_t)t; /* time_t is 32-bit on i686 mingw */
++		err = _gmtime64_s(&sys, &t64);
+ 		if (err) {
+ 			event_errx(1, "Invalid argument to _gmtime64_s");
+ 		} else {
