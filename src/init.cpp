@@ -1829,6 +1829,14 @@ bool AppInit2()
         if (fStaking) {
             threadGroup.create_thread(boost::bind(&ThreadStakeMinter));
         }
+#if defined(__linux__)
+        // Linux: a wallet without a passphrase stakes by itself, as the v4.0 node did (staking=0 turns it off).
+        // An encrypted wallet still has to be unlocked for staking (walletpassphrase "..." 0 true).
+        if (fStaking && !pwalletMain->IsCrypted()) {
+            fStakingActive = true;
+            LogPrintf("Staking: wallet not encrypted, staking enabled at startup (use -staking=0 to turn it off)\n");
+        }
+#endif
     }
 #endif
 
