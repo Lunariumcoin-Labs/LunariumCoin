@@ -146,8 +146,8 @@ public:
         consensus.vUpgrades[Consensus::BASE_NETWORK].nActivationHeight                      = Consensus::NetworkUpgrade::ALWAYS_ACTIVE;
         consensus.vUpgrades[Consensus::UPGRADE_TESTDUMMY].nActivationHeight                 = Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT;
         // v5.5 post-quantum upgrade: heights are set when the release is scheduled.
-        consensus.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight                    = 1700000;   //!> ~2027-02-24 (owner, 2026-12-10)
-        consensus.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight             = 1700000 + V55_MIGRATION_WINDOW_BLOCKS; //!> 1786400, ~2027-04-26
+        consensus.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight                    = 1630000;   //!> ~2027-01-05 (owner, 2026-12-11)
+        consensus.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight             = 1630000 + V55_MIGRATION_WINDOW_BLOCKS; //!> 1716400, ~2027-03-07
         consensus.vUpgrades[Consensus::UPGRADE_POS].nActivationHeight                       = 251;
         consensus.vUpgrades[Consensus::UPGRADE_POS_V2].nActivationHeight                    = 320;
         consensus.vUpgrades[Consensus::UPGRADE_BIP65].nActivationHeight                     = 330;

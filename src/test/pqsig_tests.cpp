@@ -101,16 +101,16 @@ BOOST_AUTO_TEST_CASE(pq_keys_are_stable)
 
 BOOST_AUTO_TEST_CASE(v55_upgrade_schedule)
 {
-    // Mainnet: v5.5 activates at 1,700,000 and the migration window ends 2 months later.
+    // Mainnet: v5.5 activates at 1,630,000 and the migration window ends 2 months later.
     SelectParams(CBaseChainParams::MAIN);
     {
         const Consensus::Params& c = Params().GetConsensus();
-        BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight, 1700000);
-        BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight, 1786400);
-        BOOST_CHECK(!c.NetworkUpgradeActive(1699999, Consensus::UPGRADE_V55_PQ));
-        BOOST_CHECK(c.NetworkUpgradeActive(1700000, Consensus::UPGRADE_V55_PQ));
-        BOOST_CHECK(!c.NetworkUpgradeActive(1786399, Consensus::UPGRADE_V55_PQ_STRICT));
-        BOOST_CHECK(c.NetworkUpgradeActive(1786400, Consensus::UPGRADE_V55_PQ_STRICT));
+        BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight, 1630000);
+        BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight, 1716400);
+        BOOST_CHECK(!c.NetworkUpgradeActive(1629999, Consensus::UPGRADE_V55_PQ));
+        BOOST_CHECK(c.NetworkUpgradeActive(1630000, Consensus::UPGRADE_V55_PQ));
+        BOOST_CHECK(!c.NetworkUpgradeActive(1716399, Consensus::UPGRADE_V55_PQ_STRICT));
+        BOOST_CHECK(c.NetworkUpgradeActive(1716400, Consensus::UPGRADE_V55_PQ_STRICT));
         BOOST_CHECK(!c.strSporkPubKeyPQ.empty());
     }
     // Testnet: not scheduled.
