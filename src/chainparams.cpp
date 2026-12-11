@@ -133,7 +133,7 @@ public:
         consensus.strSporkPubKey = "04bea7041d489855e15e0f079a1ac97a8b3fdbf6a8b8dd66c02a5da92787ecc279baec4ae3a01c51ac1aefc3d4ca9d1528a83bb3979bb9824f809398912287b9c5";
         consensus.strSporkPubKeyOld = "";
         consensus.nTime_EnforceNewSporkKey = 0;
-        consensus.strSporkPubKeyPQ = "";      //!> v5.5 mainnet key: set before release (owner-held, offline)
+        consensus.strSporkPubKeyPQ = "9825848b4636efdb99ccdf684113714705b273d780badbc164ae98febd968014"; //!> v5.5 mainnet PQ spork key (SLH-DSA-SHA2-128s, owner-held secret, offline)
         consensus.nTime_RejectOldSporkKey = 0;
 
         // burn addresses
