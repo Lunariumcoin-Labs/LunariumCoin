@@ -155,6 +155,7 @@ extern int64_t nMoneySupply;
 extern Mutex g_best_block_mutex;
 extern std::condition_variable g_best_block_cv;
 extern uint256 g_best_block;
+extern std::atomic<int> g_nChainTipHeight;
 
 extern std::atomic<bool> fImporting;
 extern std::atomic<bool> fReindex;

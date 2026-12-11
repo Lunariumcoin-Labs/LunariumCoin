@@ -342,11 +342,9 @@ bool SporkPQKeyConfigured(const Consensus::Params& consensus)
 
 bool SporkPQActive()
 {
-    int nHeight;
-    {
-        LOCK(cs_main);
-        nHeight = chainActive.Height();
-    }
+    // No cs_main here: this runs under cs_vNodes (AcceptConnection -> ActiveProtocol -> GetSporkValue),
+    // and taking cs_main there deadlocks against threads that hold cs_main and then take cs_vNodes.
+    const int nHeight = g_nChainTipHeight.load();
     // The rule for the next block decides, so the switch happens exactly at UPGRADE_V55_PQ.
     return nHeight >= 0 && Params().GetConsensus().NetworkUpgradeActive(nHeight + 1, Consensus::UPGRADE_V55_PQ);
 }

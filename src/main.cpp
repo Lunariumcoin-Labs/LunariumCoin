@@ -85,6 +85,8 @@ CAmount nMoneySupply;
 Mutex g_best_block_mutex;
 std::condition_variable g_best_block_cv;
 uint256 g_best_block;
+// Height of chainActive.Tip(), readable without cs_main (-1 = no tip).
+std::atomic<int> g_nChainTipHeight{-1};
 
 int nScriptCheckThreads = 0;
 std::atomic<bool> fImporting{false};
@@ -2445,6 +2447,7 @@ void FlushStateToDisk()
 void static UpdateTip(CBlockIndex* pindexNew)
 {
     chainActive.SetTip(pindexNew);
+    g_nChainTipHeight.store(pindexNew ? pindexNew->nHeight : -1);
 
     // New best block
     nTimeBestReceived = GetTime();
@@ -4086,6 +4089,7 @@ bool static LoadBlockIndexDB(std::string& strError)
     if (it == mapBlockIndex.end())
         return true;
     chainActive.SetTip(it->second);
+    g_nChainTipHeight.store(it->second->nHeight);
 
     PruneBlockIndexCandidates();
 
@@ -4340,6 +4344,7 @@ void UnloadBlockIndex()
     LOCK(cs_main);
     setBlockIndexCandidates.clear();
     chainActive.SetTip(NULL);
+    g_nChainTipHeight.store(-1);
     pindexBestInvalid = NULL;
     pindexBestHeader = NULL;
     mempool.clear();
@@ -5804,7 +5809,7 @@ int ActiveProtocol()
     // by height because SPORK_14 can no longer be signed.
     const int nV55Height = Params().GetConsensus().vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight;
     if (nV55Height != Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT &&
-            chainActive.Height() >= nV55Height - V55_PEER_CUTOFF_BLOCKS)
+            g_nChainTipHeight.load() >= nV55Height - V55_PEER_CUTOFF_BLOCKS)
         return MIN_PEER_PROTO_VERSION_V55;
     return std::min(PROTOCOL_VERSION, (int)sporkManager.GetSporkValue(SPORK_14_MIN_PROTOCOL_ACCEPTED));
 }
