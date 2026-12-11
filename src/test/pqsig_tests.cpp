@@ -99,15 +99,26 @@ BOOST_AUTO_TEST_CASE(pq_keys_are_stable)
     BOOST_CHECK_EQUAL(slhdsa, "9d5b69aa74c4939468bae5108568a4d0926f2532c96b0742eda0a7eff4c99c3e");
 }
 
-BOOST_AUTO_TEST_CASE(v55_upgrade_not_scheduled_on_mainnet)
+BOOST_AUTO_TEST_CASE(v55_upgrade_schedule)
 {
-    // Until the release is scheduled, v5.5 rules must stay off on mainnet and testnet.
-    for (const auto net : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET}) {
-        SelectParams(net);
+    // Mainnet: v5.5 activates at 1,700,000 and the migration window ends 2 months later.
+    SelectParams(CBaseChainParams::MAIN);
+    {
+        const Consensus::Params& c = Params().GetConsensus();
+        BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight, 1700000);
+        BOOST_CHECK_EQUAL(c.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight, 1786400);
+        BOOST_CHECK(!c.NetworkUpgradeActive(1699999, Consensus::UPGRADE_V55_PQ));
+        BOOST_CHECK(c.NetworkUpgradeActive(1700000, Consensus::UPGRADE_V55_PQ));
+        BOOST_CHECK(!c.NetworkUpgradeActive(1786399, Consensus::UPGRADE_V55_PQ_STRICT));
+        BOOST_CHECK(c.NetworkUpgradeActive(1786400, Consensus::UPGRADE_V55_PQ_STRICT));
+        BOOST_CHECK(!c.strSporkPubKeyPQ.empty());
+    }
+    // Testnet: not scheduled.
+    SelectParams(CBaseChainParams::TESTNET);
+    {
         const Consensus::Params& c = Params().GetConsensus();
         BOOST_CHECK(c.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
         BOOST_CHECK(c.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight == Consensus::NetworkUpgrade::NO_ACTIVATION_HEIGHT);
-        BOOST_CHECK(!c.NetworkUpgradeActive(2000000, Consensus::UPGRADE_V55_PQ));
     }
     SelectParams(CBaseChainParams::MAIN);
 }
