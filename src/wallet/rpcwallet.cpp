@@ -450,12 +450,17 @@ UniValue sethdseed(const JSONRPCRequest& request)
     return NullUniValue;
 }
 
+UniValue getnewpqaddress(const JSONRPCRequest& request);
+
 UniValue getnewaddress(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() > 1)
         throw std::runtime_error(
             "getnewaddress ( \"label\" )\n"
             "\nReturns a new XLN address for receiving payments.\n"
+            "From the v5.5 upgrade height the address is a post-quantum one (Lq..., same as getnewpqaddress \"label\"),\n"
+            "because the network then accepts payments to post-quantum addresses only. That needs the wallet\n"
+            "unlocked (unlocked for staking only is enough). Before that height it is a legacy address.\n"
             "If 'label' is specified, it is added to the address book \n"
             "so payments received with the address will be associated with 'label'.\n"
 
@@ -467,6 +472,16 @@ UniValue getnewaddress(const JSONRPCRequest& request)
 
             "\nExamples:\n" +
             HelpExampleCli("getnewaddress", "") + HelpExampleRpc("getnewaddress", ""));
+
+    // v5.5 (owner, 2026-12-12): after activation a legacy address can no longer receive coins, so
+    // getnewaddress must not hand one out (exchanges create deposit addresses with it).
+    if (Params().GetConsensus().NetworkUpgradeActive(WITH_LOCK(cs_main, return chainActive.Height()) + 1, Consensus::UPGRADE_V55_PQ)) {
+        JSONRPCRequest pqRequest = request;
+        pqRequest.params = UniValue(UniValue::VARR);
+        if (request.params.size() > 0)
+            pqRequest.params.push_back(request.params[0]); // label only: always the standard (ML-DSA-44) type
+        return getnewpqaddress(pqRequest);
+    }
 
     return EncodeDestination(GetNewAddressFromLabel(AddressBook::AddressBookPurpose::RECEIVE, request.params));
 }
