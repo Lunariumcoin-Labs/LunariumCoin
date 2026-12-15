@@ -22,7 +22,7 @@ Windows — recommended: use the installer (see [Releases](https://github.com/Lu
 • PoW Blocks: 1 - 250  
 • PoS Blocks: Starting from 251  
 • Block Time: 60 Seconds    
-• Maturity: 100 Confirmations  
+• Maturity: 60 Confirmations  
 • Prefix: XLN addresses start with the capital letter "L" (before block 1,280,000 the same addresses were shown starting with "X")   
 • Ports: 13990 (p2p) / 13980 (rpc)    
 • Explorer [explorerxln.com](https://explorerxln.com/)
@@ -44,7 +44,7 @@ No other height mints extra coins: every other block can only create the block r
 v5.5.0 is a network upgrade (hard fork) that adds post-quantum signatures to XLN. Every node must run v5.5.0 before the activation height.
 
 • Activation: block **1,630,000** (about January 5, 2027)  
-• Strict phase: block **1,716,400** (about March 7, 2027) — from here on, staking and masternode signatures must be post-quantum  
+• Strict phase: block **1,716,400** (about March 7, 2027) — coins still on old **L...** addresses can no longer be spent; staking and masternode signatures must be post-quantum  
 • New address type: **Lq...** (hybrid ECDSA + post-quantum signature)  
 • Algorithms (NIST standards):  
   – **ML-DSA-44** (FIPS 204) — "standard" Lq addresses, small and fast  
@@ -53,7 +53,7 @@ v5.5.0 is a network upgrade (hard fork) that adds post-quantum signatures to XLN
 • Code: `src/crypto/pq/` (ML-DSA-44 and SLH-DSA implementations, `pqsig.cpp`), tests in `src/wallet/test/wallet_pq_tests.cpp`  
 • New RPC commands: `getnewpqaddress`, `signmessagepq`, `verifymessagepq`, `delegatestakepq`, `undelegatestakepq`, `listcoldutxospq`
 
-Old **L...** addresses keep working; move your coins to an **Lq...** address to protect them. Masternodes must be rebuilt with an Lq collateral to keep receiving rewards after block 1,630,000.
+**Move your coins to an Lq... address before block 1,716,400.** From block 1,630,000 coins can only be sent to Lq addresses (coins on old L addresses can still be spent, which is how they move). From block 1,716,400 coins left on old L addresses can no longer be spent. Masternodes must be rebuilt with an Lq collateral to keep receiving rewards after block 1,630,000.
 
 ### Rewards Breakdown
 
