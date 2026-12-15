@@ -3,6 +3,7 @@
 <p align="center">
   <a href="https://galaxia.lunariumcoin.com/?coin=xln"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgalaxia.lunariumcoin.com%2Fapi%2Fv1%2Fcoins%2Fxln&query=%24.data.market_cap_usd&prefix=%24&label=market%20cap&color=1f6feb&cacheSeconds=1800" alt="XLN market cap (live)"/></a>
   <a href="https://galaxia.lunariumcoin.com/?coin=xln"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgalaxia.lunariumcoin.com%2Fapi%2Fv1%2Fcoins%2Fxln&query=%24.data.price_usd&prefix=%24&label=price&color=1f6feb&cacheSeconds=1800" alt="XLN price (live)"/></a>
+  <a href="https://galaxia.lunariumcoin.com/?coin=xln"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgalaxia.lunariumcoin.com%2Fapi%2Fv1%2Fcoins%2Fxln&query=%24.data.supply_display&suffix=%20XLN&label=circulating%20supply&color=1f6feb&cacheSeconds=1800" alt="XLN circulating supply (live)"/></a>
   <br/><sub>Live data from the <a href="https://galaxia.lunariumcoin.com/?coin=xln">GaláxiaLunarium</a> aggregator</sub>
 </p>
 
@@ -38,6 +39,8 @@ Besides block rewards, the consensus code creates coins at exactly two heights. 
 | 1,275,000 | 47,000,000 XLN | `LRdqugAgypEzDVyp1cJ86bwDrNW12BDefT` | Dividend payments and exchange listings   | `nXLNCoinSupply` / `nXLNCoinSupplyMintHeight` in `src/chainparams.cpp` |
 
 No other height mints extra coins: every other block can only create the block reward in the table below, which every node checks when it connects a block.
+
+Current circulating supply (live): see the badge above or [explorerxln.com](https://explorerxln.com/).
 
 ### Post-quantum upgrade (v5.5)
 
