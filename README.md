@@ -11,10 +11,14 @@ LunariumCoin wallet repository
 
 Windows — recommended: use the installer (see [Releases](https://github.com/Lunariumcoin-Labs/LunariumCoin/releases)).
 
+> **Current version: v5.5.0 (post-quantum upgrade).** This `main` branch holds the v5.5.0 source code.
+> The exact code of each published build is under [Tags](https://github.com/Lunariumcoin-Labs/LunariumCoin/tags) (`v5.5.0` = commit `08b3197`).
+
 ### Coin Specs
 
 • PoW Algorithm: Scrypt  
-• Premine: 51,000,000 XLN (block 1)
+• Premine: 51,000,000 XLN (block 1)  
+• Supply mint: 47,000,000 XLN (block 1,275,000) — see [Supply distribution](#supply-distribution)
 • PoW Blocks: 1 - 250  
 • PoS Blocks: Starting from 251  
 • Block Time: 60 Seconds    
@@ -23,6 +27,33 @@ Windows — recommended: use the installer (see [Releases](https://github.com/Lu
 • Ports: 13990 (p2p) / 13980 (rpc)    
 • Explorer [explorerxln.com](https://explorerxln.com/)
 • Website [lunariumcoin.com](https://lunariumcoin.com/)
+
+### Supply distribution
+
+Besides block rewards, the consensus code creates coins at exactly two heights. Both are fixed in the source and can be checked by anyone on the explorer:
+
+| Block     | Amount         | Recipient                            | Purpose                                   | Source code |
+| --------- | -------------- | ------------------------------------ | ----------------------------------------- | ----------- |
+| 1         | 51,000,000 XLN | premine                              | Initial premine (2018)                    | `CMasternode::GetBlockValue` in `src/masternode.cpp` |
+| 1,275,000 | 47,000,000 XLN | `LRdqugAgypEzDVyp1cJ86bwDrNW12BDefT` | Dividend payments and exchange listings   | `nXLNCoinSupply` / `nXLNCoinSupplyMintHeight` in `src/chainparams.cpp` |
+
+No other height mints extra coins: every other block can only create the block reward in the table below, which every node checks when it connects a block.
+
+### Post-quantum upgrade (v5.5)
+
+v5.5.0 is a network upgrade (hard fork) that adds post-quantum signatures to XLN. Every node must run v5.5.0 before the activation height.
+
+• Activation: block **1,630,000** (about January 5, 2027)  
+• Strict phase: block **1,716,400** (about March 7, 2027) — from here on, staking and masternode signatures must be post-quantum  
+• New address type: **Lq...** (hybrid ECDSA + post-quantum signature)  
+• Algorithms (NIST standards):  
+  – **ML-DSA-44** (FIPS 204) — "standard" Lq addresses, small and fast  
+  – **SLH-DSA-SHA2-128s** (FIPS 205) — "vault" Lq addresses for long-term storage, and network spork messages  
+• Post-quantum cold staking and masternodes  
+• Code: `src/crypto/pq/` (ML-DSA-44 and SLH-DSA implementations, `pqsig.cpp`), tests in `src/wallet/test/wallet_pq_tests.cpp`  
+• New RPC commands: `getnewpqaddress`, `signmessagepq`, `verifymessagepq`, `delegatestakepq`, `undelegatestakepq`, `listcoldutxospq`
+
+Old **L...** addresses keep working; move your coins to an **Lq...** address to protect them. Masternodes must be rebuilt with an Lq collateral to keep receiving rewards after block 1,630,000.
 
 ### Rewards Breakdown
 
