@@ -624,9 +624,14 @@ UniValue bip38encrypt(const JSONRPCRequest& request)
     CTxDestination address = DecodeDestination(strAddress);
     if (!IsValidDestination(address))
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid LunariumCoin address");
-    CKeyID keyID = *boost::get<CKeyID>(&address);
-    if (!keyID)
+    // BIP38 only covers plain secp256k1 keys. A post-quantum (Lq...) or script address is not a CKeyID:
+    // dereferencing the null pointer from boost::get used to crash the node.
+    if (boost::get<CPQDestination>(&address))
+        throw JSONRPCError(RPC_TYPE_ERROR, "BIP38 does not support post-quantum (Lq...) addresses");
+    const CKeyID* pKeyID = boost::get<CKeyID>(&address);
+    if (!pKeyID || pKeyID->IsNull())
         throw JSONRPCError(RPC_TYPE_ERROR, "Address does not refer to a key");
+    const CKeyID keyID = *pKeyID;
     CKey vchSecret;
     if (!pwalletMain->GetKey(keyID, vchSecret))
         throw JSONRPCError(RPC_WALLET_ERROR, "Private key for address " + strAddress + " is not known");

@@ -1337,9 +1337,14 @@ UniValue signmessage(const JSONRPCRequest& request)
     if (!IsValidDestination(dest))
         throw JSONRPCError(RPC_TYPE_ERROR, "Invalid address");
 
-    CKeyID keyID = *boost::get<CKeyID>(&dest);
-    if (!keyID)
+    // Only plain key addresses can sign here. A post-quantum (Lq...) or script address is not a CKeyID:
+    // dereferencing the null pointer from boost::get used to crash the node.
+    if (boost::get<CPQDestination>(&dest))
+        throw JSONRPCError(RPC_TYPE_ERROR, "Post-quantum (Lq...) address: use signmessagepq");
+    const CKeyID* pKeyID = boost::get<CKeyID>(&dest);
+    if (!pKeyID || pKeyID->IsNull())
         throw JSONRPCError(RPC_TYPE_ERROR, "Address does not refer to key");
+    const CKeyID keyID = *pKeyID;
 
     CKey key;
     if (!pwalletMain->GetKey(keyID, key))

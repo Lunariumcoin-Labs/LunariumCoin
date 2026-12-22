@@ -151,13 +151,15 @@ void SettingsBitToolWidget::onEncryptKeyButtonENCClicked()
         return;
     }
 
-    CKeyID keyID = *boost::get<CKeyID>(&dest);
-    if (!keyID) {
+    // BIP38 only covers plain secp256k1 keys; a post-quantum (Lq...) or script address used to crash the wallet here.
+    const CKeyID* pKeyID = boost::get<CKeyID>(&dest);
+    if (!pKeyID || pKeyID->IsNull()) {
         //ui->addressIn_ENC->setValid(false);
         ui->statusLabel_ENC->setStyleSheet("QLabel { color: red; }");
         ui->statusLabel_ENC->setText(tr("The entered address does not refer to a key.") + QString(" ") + tr("Please check the address and try again."));
         return;
     }
+    const CKeyID keyID = *pKeyID;
 
     WalletModel::UnlockContext ctx(walletModel->requestUnlock());
     if (!ctx.isValid()) {
