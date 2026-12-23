@@ -13,7 +13,7 @@ LunariumCoin wallet repository
 Windows — recommended: use the installer (see [Releases](https://github.com/Lunariumcoin-Labs/LunariumCoin/releases)).
 
 > **Current version: v5.5.0 (post-quantum upgrade).** This `main` branch holds the v5.5.0 source code.
-> The exact code of each published build is under [Tags](https://github.com/Lunariumcoin-Labs/LunariumCoin/tags) (`v5.5.0` = commit `08b3197`). The v5.5.0 release files were rebuilt on 2026-12-23, same version, from commit `8328189` (wallet RPC fix for Lq addresses and live fixed seeds; no consensus change).
+> The exact code of each published build is under [Tags](https://github.com/Lunariumcoin-Labs/LunariumCoin/tags) (`v5.5.0` = commit `08b3197`). The v5.5.0 release files were rebuilt on 2026-12-23, same version, from commit `b467437` (wallet RPC fixes for Lq addresses, refreshed seeds, clean shutdown, no peer bans at the upgrade heights, one post-quantum change key). Consensus rules are unchanged.
 
 ### Coin Specs
 
