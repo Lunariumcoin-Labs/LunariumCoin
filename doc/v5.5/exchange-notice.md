@@ -41,10 +41,10 @@ Official GitHub only: `https://github.com/Lunariumcoin-Labs/LunariumCoin/release
 
 | File | SHA-256 |
 |---|---|
-| lunariumcoin-5.5.0-linux-ubuntu22.04-x86_64.tar.gz | `2ab70490d3831a90282c7126029428af6cfcbf8e79a99ca6c56dc8166f01ede1` |
-| lunariumcoin-5.5.0-linux-ubuntu26.04-x86_64.tar.gz | `aa614a7f45774898a39f330c9fc41cbd32a5d6ee0ae47577247b501780ea68d6` |
+| lunariumcoin-5.5.0-linux-ubuntu22.04-x86_64.tar.gz | `a02987f34427e3686eb562718d120a9cfa5fb8d955315aa8cd784ef41b41fc9e` |
+| lunariumcoin-5.5.0-linux-ubuntu26.04-x86_64.tar.gz | `e14c8ed8cfe2309122bcc2cd3839bd949c74faf5b85b0f2f2c9d5e347ac665e0` |
 
-The node reports version **v5.5.0.0-08b3197**.
+The node reports version **v5.5.0.0-8328189** (files rebuilt 2026-12-23; nodes from the first 08b3197 files report v5.5.0.0-08b3197 and stay compatible).
 
 Official explorer for checking the chain: `https://explorerxln.com`
 
