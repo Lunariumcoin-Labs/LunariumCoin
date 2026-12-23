@@ -217,16 +217,24 @@ void PrepareShutdown()
     GenerateBitcoins(false, NULL, 0);
 #endif
     MapPort(false);
+
+    // Stop the network threads first, but keep the CConnman object alive: the scheduler
+    // (periodic DNS seeding and address dumps), the stake minter and the masternode thread
+    // still use it until they are joined below.
+    if (g_connman) {
+        g_connman->Interrupt();
+        g_connman->Stop();
+    }
+
+    // Stop the CScheduler/checkqueue/staking threadGroup before anything it uses is
+    // destroyed or flushed.
+    threadGroup.interrupt_all();
+    threadGroup.join_all();
     g_connman.reset();
 
     DumpMasternodes();
     DumpMasternodePayments();
     UnregisterNodeSignals(GetNodeSignals());
-
-    // After everything has been shut down, but before things get flushed, stop the
-    // CScheduler/checkqueue threadGroup
-    threadGroup.interrupt_all();
-    threadGroup.join_all();
 
     if (fFeeEstimatesInitialized) {
         fs::path est_path = GetDataDir() / FEE_ESTIMATES_FILENAME;

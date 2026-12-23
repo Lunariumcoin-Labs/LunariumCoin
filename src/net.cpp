@@ -2326,8 +2326,18 @@ void CConnman::Stop()
         fAddressesInitialized = false;
     }
 
+    // Take the nodes out under the lock: other threads may still be iterating over them.
+    // They are deleted without cs_vNodes held, because FinalizeNode() locks cs_main.
+    std::vector<CNode*> vNodesToDelete;
+    std::list<CNode*> vNodesDisconnectedToDelete;
+    {
+        LOCK(cs_vNodes);
+        vNodesToDelete.swap(vNodes);
+        vNodesDisconnectedToDelete.swap(vNodesDisconnected);
+    }
+
     // Close sockets
-    for(CNode* pnode : vNodes)
+    for(CNode* pnode : vNodesToDelete)
         pnode->CloseSocketDisconnect();
     for(ListenSocket& hListenSocket : vhListenSocket)
         if (hListenSocket.socket != INVALID_SOCKET)
@@ -2335,14 +2345,12 @@ void CConnman::Stop()
                 LogPrintf("CloseSocket(hListenSocket) failed with error %s\n", NetworkErrorString(WSAGetLastError()));
 
     // clean up some globals (to help leak detection)
-    for(CNode* pnode : vNodes) {
+    for(CNode* pnode : vNodesToDelete) {
         DeleteNode(pnode);
     }
-    for(CNode* pnode : vNodesDisconnected) {
+    for(CNode* pnode : vNodesDisconnectedToDelete) {
         DeleteNode(pnode);
     }
-    vNodes.clear();
-    vNodesDisconnected.clear();
     vhListenSocket.clear();
     delete semOutbound;
     semOutbound = NULL;

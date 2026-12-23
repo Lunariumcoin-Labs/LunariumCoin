@@ -386,7 +386,7 @@ private:
     std::thread threadOpenConnections;
     std::thread threadMessageHandler;
 
-    bool stopping = false;
+    std::atomic<bool> stopping{false};
 };
 extern std::unique_ptr<CConnman> g_connman;
 void Discover(boost::thread_group& threadGroup);
