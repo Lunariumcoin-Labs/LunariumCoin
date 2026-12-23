@@ -346,6 +346,9 @@ CBlockTemplate* CreateNewBlock(const CScript& scriptPubKeyIn, CWallet* pwallet, 
             // create only contains transactions that are valid in new blocks.
 
             CValidationState state;
+            // v5.5: skip what the rules of this height refuse, instead of building an invalid block.
+            if (!CheckTransactionSize(tx, nHeight, state) || !CheckLegacyAddressRules(tx, view, nHeight, state))
+                continue;
             PrecomputedTransactionData precomTxData(tx);
             unsigned int nTemplateFlags = MANDATORY_SCRIPT_VERIFY_FLAGS;
             if (consensus.NetworkUpgradeActive(nHeight, Consensus::UPGRADE_V55_PQ))

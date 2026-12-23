@@ -1037,7 +1037,7 @@ bool CMasternodePing::CheckAndUpdate(int& nDos, bool fRequireEnabled, bool fChec
 
     if(fCheckSigTimeOnly) {
         if (isMasternodeFound && !isSignatureValid) {
-            nDos = 33;
+            nDos = pmn->vchPubKeyMasternodePQ.empty() && MasternodeV55StrictActive() ? 0 : 33;
             return false;
         }
         return true;
@@ -1052,7 +1052,9 @@ bool CMasternodePing::CheckAndUpdate(int& nDos, bool fRequireEnabled, bool fChec
         // last ping was more then MASTERNODE_MIN_MNP_SECONDS-60 ago comparing to this one
         if (!pmn->IsPingedWithin(MASTERNODE_MIN_MNP_SECONDS - 60, sigTime)) {
             if (!isSignatureValid) {
-                nDos = 33;
+                // v5.5: after the strict height a legacy operator key is only out of date. The peer
+                // that sent it may still be one block behind, so refuse the ping without a penalty.
+                nDos = pmn->vchPubKeyMasternodePQ.empty() && MasternodeV55StrictActive() ? 0 : 33;
                 return false;
             }
 

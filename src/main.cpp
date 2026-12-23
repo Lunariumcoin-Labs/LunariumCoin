@@ -828,6 +828,17 @@ std::string FormatStateMessage(const CValidationState &state)
         state.GetRejectCode());
 }
 
+/**
+ * v5.5: copy the failure of a height-dependent rule without a DoS score. A peer whose tip is one
+ * block away from ours applies the rules of another height, so around the upgrade heights it can
+ * honestly relay a transaction that we refuse. Banning it for that would split the network.
+ * Blocks are still checked with the full score in ConnectBlock() and ContextualCheckBlock().
+ */
+static bool RejectByHeightRule(CValidationState& state, const CValidationState& ruleState)
+{
+    return state.DoS(0, false, ruleState.GetRejectCode(), ruleState.GetRejectReason());
+}
+
 bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState &state, const CTransaction &tx, bool fLimitFree,
                               bool* pfMissingInputs, bool fOverrideMempoolLimit, bool fRejectAbsurdFee, bool ignoreFees,
                               std::vector<COutPoint>& coins_to_uncache)
@@ -840,8 +851,11 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState &state, const C
 
     // Check transaction
     int chainHeight = chainActive.Height();
-    if (!CheckTransaction(tx, state) || !CheckTransactionSize(tx, chainHeight + 1, state))
+    if (!CheckTransaction(tx, state))
         return error("%s : transaction checks for %s failed with %s", __func__, tx.GetHash().ToString(), FormatStateMessage(state));
+    CValidationState ruleState;
+    if (!CheckTransactionSize(tx, chainHeight + 1, ruleState))
+        return RejectByHeightRule(state, ruleState);
 
     // Coinbase is only valid in a block, not as a loose transaction
     if (tx.IsCoinBase())
@@ -936,8 +950,8 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState &state, const C
         // Bring the best block into scope
         view.GetBestBlock();
 
-        if (!CheckLegacyAddressRules(tx, view, chainHeight + 1, state))
-            return false;
+        if (!CheckLegacyAddressRules(tx, view, chainHeight + 1, ruleState))
+            return RejectByHeightRule(state, ruleState);
 
         nValueIn = view.GetValueIn(tx);
 
@@ -2546,6 +2560,26 @@ static int64_t nTimeFlush = 0;
 static int64_t nTimeChainState = 0;
 static int64_t nTimePostConnect = 0;
 
+/** v5.5: drop the memory pool transactions that the rules of block nHeight no longer allow. */
+static void RemoveForUpgradeRules(int nHeight)
+{
+    AssertLockHeld(cs_main);
+    LOCK(mempool.cs);
+    CCoinsViewMemPool viewMempool(pcoinsTip, mempool);
+    CCoinsViewCache view(&viewMempool);
+    std::vector<CTransaction> vRemove;
+    for (const auto& entry : mempool.mapTx) {
+        const CTransaction& tx = entry.GetTx();
+        CValidationState state;
+        if (!CheckTransactionSize(tx, nHeight, state) || !CheckLegacyAddressRules(tx, view, nHeight, state))
+            vRemove.push_back(tx);
+    }
+    std::list<CTransaction> removed;
+    for (const CTransaction& tx : vRemove)
+        mempool.remove(tx, removed, true);
+    LogPrintf("%s: upgrade at block %d, removed %u of the pending transactions\n", __func__, nHeight, removed.size());
+}
+
 /**
  * Connect a new block to chainActive. pblock is either NULL or a pointer to a CBlock
  * corresponding to pindexNew, to bypass loading it again from disk.
@@ -2607,6 +2641,12 @@ bool static ConnectTip(CValidationState& state, CBlockIndex* pindexNew, const CB
 
     // Update chainActive & related variables.
     UpdateTip(pindexNew);
+
+    // v5.5: transactions that were valid until now cannot be mined from the upgrade heights on.
+    const Consensus::Params& consensus = Params().GetConsensus();
+    if (pindexNew->nHeight + 1 == consensus.vUpgrades[Consensus::UPGRADE_V55_PQ].nActivationHeight ||
+        pindexNew->nHeight + 1 == consensus.vUpgrades[Consensus::UPGRADE_V55_PQ_STRICT].nActivationHeight)
+        RemoveForUpgradeRules(pindexNew->nHeight + 1);
 
     for(unsigned int i=0; i < pblock->vtx.size(); i++) {
         txChanged.emplace_back(pblock->vtx[i], pindexNew, i);
