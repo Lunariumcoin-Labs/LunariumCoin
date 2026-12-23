@@ -207,6 +207,35 @@ BOOST_AUTO_TEST_CASE(pq_coldstake_owner_and_staker)
     BOOST_CHECK(ownerDest == CTxDestination(CPQDestination(PQ_ALG_SLHDSA128S, owner.GetKeyHash())));
 }
 
+BOOST_AUTO_TEST_CASE(pq_change_key_is_in_the_first_backup)
+{
+    // Every change goes to one key that exists since the first Lq address, so a backup made then covers it.
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    CTxDestination first;
+    BOOST_REQUIRE(pwalletMain->getNewPQAddress(first, "first", PQ_ALG_MLDSA44).result);
+    std::set<uint256> inBackup;
+    pwalletMain->GetPQKeyHashes(inBackup);
+
+    CScript change;
+    BOOST_REQUIRE(pwalletMain->GetPQChangeScript(change));
+    CTxDestination changeDest;
+    BOOST_REQUIRE(ExtractDestination(change, changeDest));
+    BOOST_CHECK(!(changeDest == first));
+    BOOST_CHECK(inBackup.count(boost::get<CPQDestination>(changeDest).hash));
+    BOOST_CHECK(pwalletMain->IsChange(CTxOut(COIN, change)));
+
+    // The same key after more addresses and with the wallet encrypted and locked.
+    CTxDestination other;
+    BOOST_REQUIRE(pwalletMain->getNewPQAddress(other, "other", PQ_ALG_MLDSA44).result);
+    CScript again;
+    BOOST_REQUIRE(pwalletMain->GetPQChangeScript(again));
+    BOOST_CHECK(again == change);
+    BOOST_REQUIRE(pwalletMain->EncryptWallet(SecureString("correct horse")));
+    BOOST_REQUIRE(pwalletMain->IsLocked());
+    BOOST_REQUIRE(pwalletMain->GetPQChangeScript(again));
+    BOOST_CHECK(again == change);
+}
+
 BOOST_AUTO_TEST_CASE(encrypted_wallet_with_only_pq_keys)
 {
     // The passphrase is also checked through the post-quantum keys.

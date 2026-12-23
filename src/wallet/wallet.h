@@ -419,6 +419,13 @@ public:
     bool LoadCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned char>& vchCryptedSeed, int64_t nCreateTime);
     //! New post-quantum address (PQ_ALG_MLDSA44 standard, PQ_ALG_SLHDSA128S vault), added to the address book.
     PairResult getNewPQAddress(CTxDestination& ret, const std::string& label, unsigned char alg);
+    /**
+     * The wallet's post-quantum change key: the oldest ML-DSA-44 key that is not in the address book.
+     * There is no key pool for these keys, so a new key for each change would leave the change out of
+     * every backup made before that send. One key, created with the first Lq address, avoids it.
+     * Creates the key if the wallet has none yet (needs the wallet unlocked).
+     */
+    bool GetPQChangeScript(CScript& scriptRet);
     //! Imports a post-quantum key (from its exported secret); false if it was already there.
     bool ImportPQKey(const CPQKey& key, const std::string& label, int64_t nCreateTime);
     bool AddCScript(const CScript& redeemScript);

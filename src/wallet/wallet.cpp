@@ -270,11 +270,43 @@ bool CWallet::LoadCryptedPQKey(const CPQPubKey& pub, const std::vector<unsigned 
     return CCryptoKeyStore::AddCryptedPQKey(pub, vchCryptedSeed);
 }
 
+bool CWallet::GetPQChangeScript(CScript& scriptRet)
+{
+    LOCK(cs_wallet);
+    std::set<uint256> setKeys;
+    GetPQKeyHashes(setKeys);
+    bool fFound = false;
+    int64_t nBestTime = 0;
+    for (const uint256& h : setKeys) { // ordered, so two keys with the same time give a stable choice
+        CPQPubKey pub;
+        if (!GetPQPubKey(h, pub) || pub.alg != PQ_ALG_MLDSA44 || mapAddressBook.count(CPQDestination(pub.alg, h)))
+            continue;
+        const auto it = mapPQKeyCreateTime.find(h);
+        const int64_t nTime = it != mapPQKeyCreateTime.end() ? it->second : 0;
+        if (!fFound || nTime < nBestTime) {
+            fFound = true;
+            nBestTime = nTime;
+            scriptRet = pub.GetScript();
+        }
+    }
+    if (fFound)
+        return true;
+    CPQKey key;
+    if (IsLocked() || !key.MakeNew(PQ_ALG_MLDSA44) || !AddPQKey(key))
+        return false;
+    scriptRet = key.GetPubKey().GetScript();
+    return true;
+}
+
 PairResult CWallet::getNewPQAddress(CTxDestination& ret, const std::string& label, unsigned char alg)
 {
     LOCK(cs_wallet);
     if (IsLocked())
         return PairResult(false, new std::string(_("Please unlock the wallet to create a post-quantum address.")));
+    // The change key is created first, so a backup made after this call already covers later change.
+    CScript scriptChange;
+    if (!GetPQChangeScript(scriptChange))
+        return PairResult(false, new std::string(_("Could not save the post-quantum key.")));
     CPQKey key;
     if (!key.MakeNew(alg))
         return PairResult(false, new std::string(_("Post-quantum key generation failed.")));
@@ -2468,14 +2500,12 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend,
                         //  rediscover unknown transactions that were written with keys of ours to recover
                         //  post-backup change.
 
-                        // v5.5: from the upgrade the change goes to a new post-quantum ("Lq...") key,
-                        // since legacy addresses can no longer receive. Made once per call.
+                        // v5.5: from the upgrade the change goes to the wallet's post-quantum change key,
+                        // since legacy addresses can no longer receive.
                         CPubKey vchPubKey;
                         if (fChangePQ) {
                             if (scriptChangePQ.empty()) {
-                                CPQKey pqChange;
-                                if (!IsLocked() && pqChange.MakeNew(PQ_ALG_MLDSA44) && AddPQKey(pqChange))
-                                    scriptChangePQ = pqChange.GetPubKey().GetScript();
+                                GetPQChangeScript(scriptChangePQ);
                             }
                             scriptChange = scriptChangePQ;
                             if (scriptChange.empty())
